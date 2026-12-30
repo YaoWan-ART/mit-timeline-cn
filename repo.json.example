@@ -14,8 +14,8 @@
     ],
     "ApplicableVersion": "any",
     "DalamudApiLevel": 15,
-    "RepoUrl": "https://github.com/YOUR_GITHUB_USERNAME/YOUR_REPO_NAME",
-    "DownloadLink": "https://github.com/YOUR_GITHUB_USERNAME/YOUR_REPO_NAME/releases/latest/download/latest.zip",
+    "RepoUrl": "https://github.com/YaoWan-ART/mit-timeline-cn",
+    "DownloadLink": "https://github.com/YaoWan-ART/mit-timeline-cn/releases/latest/download/latest.zip",
     "AssemblyVersion": "0.2.0.0"
   }
 ]
