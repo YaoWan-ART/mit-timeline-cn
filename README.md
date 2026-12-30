@@ -2,6 +2,9 @@
 
 导入国服 [FFLogs] 战斗报告，提取某个坦克玩家在什么时间开了什么减伤，做成该场战斗的时间轴；进游戏打同一个副本时，到对应时间点用游戏原生高亮热键栏上的技能图标。
 
+## 库链接
+- **https://github.com/YaoWan-ART/mit-timeline-cn/raw/main/repo.json**
+
 ## 功能
 
 - **输入**：国服 FFLogs 报告链接或报告代码 + 战斗编号；API 域名可配置（默认 `https://cn.fflogs.com`）。
