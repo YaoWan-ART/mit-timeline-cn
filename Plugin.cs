@@ -63,6 +63,8 @@ public sealed class Plugin : IDalamudPlugin
 
     public PlaybackService Playback { get; }
 
+    public PhaseAnchorTracker AnchorTracker { get; }
+
     public AntsHighlighter Highlighter { get; }
 
     public WindowSystem WindowSystem { get; } = new("药丸减伤");
@@ -77,6 +79,7 @@ public sealed class Plugin : IDalamudPlugin
         {
             plan.Entries ??= new();
             plan.Mechanics ??= new();
+            plan.PhaseAnchors ??= new();
         }
 
         FflogsClient = new FflogsClient(Log);
@@ -85,6 +88,7 @@ public sealed class Plugin : IDalamudPlugin
         CombatTimer = new CombatTimer(Configuration, Condition, ClientState, DutyState, Log);
         PlanAutoSelector = new PlanAutoSelector(Configuration, Condition, ClientState, PlayerState, ChatGui, Log);
         Playback = new PlaybackService(Configuration, CombatTimer, Condition, ClientState, PlayerState, Log);
+        AnchorTracker = new PhaseAnchorTracker(Configuration, Playback, GameInterop, Log);
         Highlighter = new AntsHighlighter(GameInterop, Playback, Log);
 
         MainWindow = new MainWindow(this);
@@ -92,7 +96,7 @@ public sealed class Plugin : IDalamudPlugin
 
         CommandManager.AddHandler(CommandName, new CommandInfo(OnCommand)
         {
-            HelpMessage = "药丸减伤：/mits 打开窗口；/mits start | stop | reset | preview | toggle | window",
+            HelpMessage = "药丸减伤：/mits 打开窗口；/mits start | stop | reset | preview | p | toggle | window",
         });
 
         PluginInterface.UiBuilder.Draw += WindowSystem.Draw;
@@ -110,6 +114,7 @@ public sealed class Plugin : IDalamudPlugin
         PluginInterface.UiBuilder.OpenMainUi -= ToggleMainUi;
         PluginInterface.UiBuilder.OpenConfigUi -= ToggleMainUi;
 
+        AnchorTracker.Dispose();
         Highlighter.Dispose();
         Playback.Dispose();
         CombatTimer.Dispose();
@@ -164,6 +169,7 @@ public sealed class Plugin : IDalamudPlugin
     {
         PlanAutoSelector.Update();
         Playback.Update();
+        AnchorTracker.Update();
     }
 
     private void OnCommand(string command, string args)
@@ -195,6 +201,11 @@ public sealed class Plugin : IDalamudPlugin
                 else
                     Print("没有可预览的时间轴，请先导入或创建方案并添加条目。");
                 break;
+            case "p":
+            case "phase":
+                AnchorTracker.TryAdvanceNextAnchor(out var anchorMessage);
+                Print(anchorMessage);
+                break;
             case "toggle":
                 Configuration.HighlightEnabled = !Configuration.HighlightEnabled;
                 Configuration.Save();
@@ -210,11 +221,12 @@ public sealed class Plugin : IDalamudPlugin
                     ? "无当前方案"
                     : $"{activePlan.Name}（{activePlan.JobName}，{(activePlan.TerritoryTypeId != 0 ? activePlan.DutyName : "未绑定副本")}）";
                 var mismatch = Playback.IsActivePlanCompatible ? string.Empty : "；当前方案与副本/职业不匹配";
-                Print($"当前状态：{Playback.StatusText}；{(Playback.IsInCombat ? "战斗中" : "非战斗")}；当前方案：{planText}{mismatch}。");
+                Print(
+                    $"当前状态：{Playback.StatusText}；{(Playback.IsInCombat ? "战斗中" : "非战斗")}；当前方案：{planText}{mismatch}；{AnchorTracker.StatusText}。");
                 break;
             }
             default:
-                Print("用法：/mits [start|stop|reset|preview|toggle|window|status]");
+                Print("用法：/mits [start|stop|reset|preview|p|toggle|window|status]");
                 break;
         }
     }

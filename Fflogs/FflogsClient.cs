@@ -97,6 +97,10 @@ public sealed class FflogsClient
                     endTime
                     kill
                     fightPercentage
+                    phaseTransitions {
+                      id
+                      startTime
+                    }
                   }
                 }
               }
@@ -133,6 +137,7 @@ public sealed class FflogsClient
                     EndTime = GetDouble(fight, "endTime") ?? 0,
                     Kill = GetBool(fight, "kill") ?? false,
                     FightPercentage = GetDouble(fight, "fightPercentage") ?? 0,
+                    PhaseTransitions = ParsePhaseTransitions(fight),
                 });
             }
         }
@@ -490,6 +495,32 @@ public sealed class FflogsClient
                 AbilityGameId = abilityId.Value,
             });
         }
+    }
+
+    private static List<FflogsPhaseTransition> ParsePhaseTransitions(JsonElement fight)
+    {
+        var result = new List<FflogsPhaseTransition>();
+        if (!fight.TryGetProperty("phaseTransitions", out var phaseTransitions)
+            || phaseTransitions.ValueKind != JsonValueKind.Array)
+        {
+            return result;
+        }
+
+        foreach (var phase in phaseTransitions.EnumerateArray())
+        {
+            var startTime = GetDouble(phase, "startTime");
+            if (startTime is null)
+                continue;
+
+            result.Add(new FflogsPhaseTransition
+            {
+                Id = GetInt(phase, "id") ?? 0,
+                StartTime = startTime.Value,
+            });
+        }
+
+        result.Sort(static (a, b) => a.StartTime.CompareTo(b.StartTime));
+        return result;
     }
 
     private static List<FflogsPlayer> ParsePlayerDetails(JsonElement details)

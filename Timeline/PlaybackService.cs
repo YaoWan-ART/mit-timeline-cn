@@ -23,6 +23,9 @@ public sealed class PlaybackService : IDisposable
 
     private uint[] highlightedActions = Array.Empty<uint>();
     private bool previewActive;
+    private double phaseOffsetSeconds;
+    private string phaseAnchorLabel = string.Empty;
+    private string lastPlanId = string.Empty;
 
     public PlaybackService(
         PluginConfiguration config,
@@ -50,6 +53,9 @@ public sealed class PlaybackService : IDisposable
 
     public double CurrentTimeSeconds { get; private set; }
 
+    /// <summary>最近一次命中的阶段锚点名称；用于 UI 显示，不影响播放。</summary>
+    public string PhaseAnchorLabel => phaseAnchorLabel;
+
     public bool IsActivePlanCompatible { get; private set; } = true;
 
     public bool IsInCombat => condition[ConditionFlag.InCombat];
@@ -71,6 +77,11 @@ public sealed class PlaybackService : IDisposable
         timer.Update();
 
         var plan = config.GetActivePlan();
+        if (!string.Equals(lastPlanId, plan?.Id ?? string.Empty, StringComparison.Ordinal))
+        {
+            lastPlanId = plan?.Id ?? string.Empty;
+            ResetPhaseAlignment();
+        }
 
         var currentJobId = playerState.IsLoaded
             ? MitigationLibrary.NormalizeJobId(playerState.ClassJob.RowId)
@@ -116,9 +127,13 @@ public sealed class PlaybackService : IDisposable
         if (!active)
         {
             CurrentTimeSeconds = 0;
+            ResetPhaseAlignment();
             SetHighlights(Array.Empty<uint>());
             return;
         }
+
+        if (previewActive)
+            ResetPhaseAlignment();
 
         CurrentTimeSeconds = elapsed;
 
@@ -142,7 +157,7 @@ public sealed class PlaybackService : IDisposable
             return;
         }
 
-        var effectiveTime = elapsed + config.TimeOffsetSeconds + plan.TimeOffsetSeconds;
+        var effectiveTime = elapsed + config.TimeOffsetSeconds + plan.TimeOffsetSeconds + phaseOffsetSeconds;
         HashSet<uint>? set = null;
 
         foreach (var entry in plan.Entries)
@@ -178,6 +193,7 @@ public sealed class PlaybackService : IDisposable
         previewActive = true;
         timer.Stop();
         CurrentTimeSeconds = 0;
+        ResetPhaseAlignment();
         SetHighlights(Array.Empty<uint>());
         log.Debug("开始时间轴测试播放。");
         return true;
@@ -188,12 +204,14 @@ public sealed class PlaybackService : IDisposable
         previewStopwatch.Reset();
         previewActive = false;
         CurrentTimeSeconds = 0;
+        ResetPhaseAlignment();
         SetHighlights(Array.Empty<uint>());
     }
 
     public void StartManual()
     {
         StopPreview();
+        ResetPhaseAlignment();
         timer.StartManual();
     }
 
@@ -202,6 +220,7 @@ public sealed class PlaybackService : IDisposable
         StopPreview();
         timer.Stop();
         CurrentTimeSeconds = 0;
+        ResetPhaseAlignment();
         SetHighlights(Array.Empty<uint>());
     }
 
@@ -210,7 +229,32 @@ public sealed class PlaybackService : IDisposable
         StopPreview();
         timer.Reset();
         CurrentTimeSeconds = 0;
+        ResetPhaseAlignment();
         SetHighlights(Array.Empty<uint>());
+    }
+
+    /// <summary>
+    /// 命中阶段伤害锚点时，把当前时间轴对齐到该锚点在参考日志中的时间。
+    /// 只影响本次战斗的播放偏移，不改变方案数据。
+    /// </summary>
+    public bool ApplyPhaseAnchor(double referenceTimeSeconds, string label)
+    {
+        if (previewActive || !timer.IsRunning)
+            return false;
+
+        var plan = config.GetActivePlan();
+        var offsets = config.TimeOffsetSeconds + (plan?.TimeOffsetSeconds ?? 0);
+        phaseOffsetSeconds = referenceTimeSeconds - (timer.ElapsedSeconds + offsets);
+        phaseAnchorLabel = label;
+        log.Debug(
+            $"阶段锚点校准：{label} → {FormatTime(referenceTimeSeconds)}，偏移 {phaseOffsetSeconds:0.00}s。");
+        return true;
+    }
+
+    public void ResetPhaseAlignment()
+    {
+        phaseOffsetSeconds = 0;
+        phaseAnchorLabel = string.Empty;
     }
 
     /// <summary>供原生高亮 hook 调用：只读、无锁。</summary>

@@ -30,7 +30,7 @@ public sealed partial class MainWindow
     private int timelineView;
 
     // 机制点
-    private Task<List<MechanicMarker>>? mechanicsTask;
+    private Task<MechanicsRefreshResult>? mechanicsTask;
     private string mechanicsTaskPlanId = string.Empty;
     private MechanicMarker? pendingDeleteMechanic;
     private int mechanicFilter;
@@ -191,6 +191,9 @@ public sealed partial class MainWindow
         ImGui.SameLine();
         if (ImGui.RadioButton("自动推荐##view-auto", timelineView == 2))
             timelineView = 2;
+        ImGui.SameLine();
+        if (ImGui.RadioButton($"阶段锚点 ({plan.PhaseAnchors.Count})##view-anchors", timelineView == 3))
+            timelineView = 3;
 
         ImGui.Separator();
 
@@ -198,8 +201,10 @@ public sealed partial class MainWindow
             DrawEntriesView(plan);
         else if (timelineView == 1)
             DrawMechanicsSection(plan);
-        else
+        else if (timelineView == 2)
             DrawAutoRecommendationView(plan);
+        else
+            DrawPhaseAnchorsView(plan);
     }
 
     private void DrawJobSelector(MitigationPlan plan)

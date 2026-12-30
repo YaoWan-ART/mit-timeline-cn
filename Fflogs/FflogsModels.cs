@@ -19,7 +19,16 @@ public sealed class FflogsFight
     public bool Kill { get; set; }
     public double FightPercentage { get; set; }
 
+    /// <summary>FFLogs 返回的阶段切换点（同一时间的重复切换会在锚点提取时合并）。</summary>
+    public List<FflogsPhaseTransition> PhaseTransitions { get; set; } = new();
+
     public double DurationSeconds => Math.Max(0, EndTime - StartTime) / 1000.0;
+}
+
+public sealed class FflogsPhaseTransition
+{
+    public int Id { get; set; }
+    public double StartTime { get; set; }
 }
 
 public sealed class FflogsPlayer

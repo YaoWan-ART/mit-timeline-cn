@@ -9,6 +9,10 @@ namespace MitTimelineCN.Windows;
 
 public sealed partial class MainWindow
 {
+    private sealed record MechanicsRefreshResult(
+        List<MechanicMarker> Mechanics,
+        List<PhaseAnchor> PhaseAnchors);
+
     private void DrawMechanicsSection(MitigationPlan plan)
     {
         var raidwideCount = plan.Mechanics.Count(static m => m.Kind == MechanicKind.Raidwide);
@@ -365,28 +369,38 @@ public sealed partial class MainWindow
                 .Select(static p => p.ActorId)
                 .ToHashSet();
 
-            return FflogsMechanicsExtractor.Extract(
+            var mechanics = FflogsMechanicsExtractor.Extract(
                 fight,
                 damageEvents,
                 playerActorIds,
                 tankActorIds,
                 abilityNames);
+            var phaseAnchors = FflogsPhaseAnchorExtractor.Build(
+                fight,
+                damageEvents,
+                playerActorIds,
+                abilityNames);
+
+            return new MechanicsRefreshResult(mechanics, phaseAnchors);
         });
     }
 
-    private void HandleMechanicsTask(Task<List<MechanicMarker>> task)
+    private void HandleMechanicsTask(Task<MechanicsRefreshResult> task)
     {
         var planId = mechanicsTaskPlanId;
         mechanicsTaskPlanId = string.Empty;
 
         try
         {
-            var mechanics = task.GetAwaiter().GetResult();
+            var refresh = task.GetAwaiter().GetResult();
+            var mechanics = refresh.Mechanics;
+            var phaseAnchors = refresh.PhaseAnchors;
             var plan = Config.Plans.FirstOrDefault(p => string.Equals(p.Id, planId, StringComparison.Ordinal));
             if (plan is null)
                 return;
 
             LocalizeMechanics(mechanics);
+            LocalizePhaseAnchors(phaseAnchors);
 
             var manual = plan.Mechanics
                 .Where(static m => m.Source == MechanicMarkerSource.Manual)
@@ -395,19 +409,43 @@ public sealed partial class MainWindow
             mechanics.Sort(static (a, b) => a.TimeSeconds.CompareTo(b.TimeSeconds));
 
             plan.Mechanics = mechanics;
+            plan.PhaseAnchors = phaseAnchors;
             pendingDeleteMechanic = null;
             var removedAuto = plan.Entries.RemoveAll(static e => e.Source == TimelineEntrySource.Auto);
+            if (editingEntry is not null && editingEntry.Source == TimelineEntrySource.Auto)
+                editingEntry = null;
+            pendingDeleteEntry = null;
             autoRecommendation = null;
             Config.Save();
 
             var importedCount = mechanics.Count(static m => m.Source == MechanicMarkerSource.Import);
             SetStatus(
-                $"已刷新方案《{plan.Name}》的机制点：{importedCount} 个自动机制。" +
+                $"已刷新方案《{plan.Name}》：{importedCount} 个自动机制、{phaseAnchors.Count} 个阶段锚点。" +
                 (removedAuto > 0 ? $"已清除 {removedAuto} 条旧的自动推荐条目。" : string.Empty));
         }
         catch (Exception ex)
         {
             HandleAsyncError(ex, "刷新机制");
+        }
+    }
+
+    private void LocalizePhaseAnchors(List<PhaseAnchor> anchors)
+    {
+        foreach (var anchor in anchors)
+        {
+            foreach (var candidate in anchor.Candidates)
+            {
+                var localized = Plugin.ResolveActionName(candidate.AbilityId, candidate.AbilityName);
+                if (!string.IsNullOrWhiteSpace(localized))
+                    candidate.AbilityName = localized;
+            }
+
+            if (anchor.AnchorAbilityId != 0)
+            {
+                var localized = Plugin.ResolveActionName(anchor.AnchorAbilityId, anchor.AnchorAbilityName);
+                if (!string.IsNullOrWhiteSpace(localized))
+                    anchor.AnchorAbilityName = localized;
+            }
         }
     }
 

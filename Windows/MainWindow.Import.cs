@@ -395,6 +395,11 @@ public sealed partial class MainWindow
                     tankActorIds,
                     abilityNames);
                 result.Plan.Mechanics = mechanics;
+                result.Plan.PhaseAnchors = FflogsPhaseAnchorExtractor.Build(
+                    fight,
+                    damageEvents,
+                    playerActorIds,
+                    abilityNames);
             }
             catch (Exception ex)
             {
@@ -422,7 +427,9 @@ public sealed partial class MainWindow
 
             result.Plan.Name = EnsureUniquePlanName(result.Plan.Name);
             result.Plan.Mechanics ??= new();
+            result.Plan.PhaseAnchors ??= new();
             LocalizeMechanics(result.Plan.Mechanics);
+            LocalizePhaseAnchors(result.Plan.PhaseAnchors);
             result.Plan.SortMechanics();
             result.Plan.LastActivatedUtc = DateTime.UtcNow;
             Config.Plans.Add(result.Plan);
@@ -438,7 +445,8 @@ public sealed partial class MainWindow
 
             var autoMechanicCount = result.Plan.Mechanics.Count(static m => m.Source == MechanicMarkerSource.Import);
             var status =
-                $"已导入 {result.MatchedEntries} 条减伤记录、{autoMechanicCount} 个自动机制点（共 {result.TotalCastEvents} 条施放事件，跳过 {result.SkippedCasts} 条非减伤/重复施放），已设为当前方案。";
+                $"已导入 {result.MatchedEntries} 条减伤记录、{autoMechanicCount} 个自动机制点、{result.Plan.PhaseAnchors.Count} 个阶段锚点" +
+                $"（共 {result.TotalCastEvents} 条施放事件，跳过 {result.SkippedCasts} 条非减伤/重复施放），已设为当前方案。";
             if (result.Warnings.Count > 0)
                 status += $"\n提示（{result.Warnings.Count} 条）：" + string.Join("；", result.Warnings.Take(3));
 

@@ -47,6 +47,12 @@ public sealed class MitigationPlan
 
     public List<MechanicMarker> Mechanics { get; set; } = new();
 
+    /// <summary>每个阶段的参考起点和伤害锚点；旧方案/手动方案可能为空。</summary>
+    public List<PhaseAnchor> PhaseAnchors { get; set; } = new();
+
+    /// <summary>是否用阶段锚点自动校准时间轴（仍可用 /mits p 手动对齐）。</summary>
+    public bool PhaseAnchorSyncEnabled { get; set; } = true;
+
     public double MaxEntryTimeSeconds
     {
         get

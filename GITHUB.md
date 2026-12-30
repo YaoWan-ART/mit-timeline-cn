@@ -30,9 +30,10 @@
    - `Timeline/`
    - `Windows/`
    - `packages.lock.json`
+   - `repo.json`
    - `repo.json.example`
 6. **不要拖入**：`bin/`、`obj/`、`NuGet.config`，以及 `%APPDATA%\XIVLauncherCN\pluginConfigs\MitTimelineCN.json`（里面有 FFLogs 密钥）。
-7. 页面底部 Commit changes 填 `Initial release v0.2.0`，点 `Commit changes`（或 `Commit changes` 后再确认一次）。
+7. 页面底部 Commit changes 填 `Initial release v0.3.0`，点 `Commit changes`（或 `Commit changes` 后再确认一次）。
 8. 上传成功后，仓库首页能看到 `README.md`、`MitTimelineCN.csproj` 等文件就完成了。
 
 > 网页上传适合第一次上传。以后每改一次代码都重新拖文件太麻烦，建议从下面“一、准备工作”开始安装 GitHub Desktop。
@@ -69,7 +70,7 @@
 cd "C:\Users\12860\Documents\deepseek-harness\default-workspace\MitTimelineCN"
 git init
 git add .
-git commit -m "Initial release v0.2.0"
+git commit -m "Initial release v0.3.0"
 ```
 
 如果 Git 提示不知道你是谁，先执行下面两行（换成你的名字和邮箱），再重新 `git commit`：
@@ -88,7 +89,7 @@ git config --global user.email "你的邮箱"
 1. 打开 GitHub Desktop。
 2. 点左上角 **File → Add local repository...**。
 3. 选择本项目文件夹（例如 `C:\Users\12860\Documents\deepseek-harness\default-workspace\MitTimelineCN`）。
-4. 确认窗口里能看到刚才的提交 `Initial release v0.2.0`。
+4. 确认窗口里能看到刚才的提交 `Initial release v0.3.0`。
 5. 点顶部的 **Publish repository**：
    - Name：比如 `mit-timeline-cn`（只支持英文、数字、`-`、`_`）
    - Description：`FF14 CN Dalamud plugin: import FFLogs mitigation timeline and highlight actions`
@@ -131,26 +132,29 @@ dotnet build -c Release
 ### 2. 在 GitHub 发 Release
 
 1. 打开仓库网页，点右侧 **Releases** → **Draft a new release**。
-2. **Choose a tag**：输入 `v0.2.0`，点 “Create new tag”。
-3. **Release title**：`v0.2.0`
-4. 把 `bin\Release\MitTimelineCN\latest.zip` 拖进下方的附件区域上传。
-   - 上传后确认文件名叫 `latest.zip`。
+2. **Choose a tag**：输入 `v0.3.0`，点 “Create new tag”。
+3. **Release title**：`v0.3.0`
+4. 把 `bin\Release\MitTimelineCN\latest.zip` 拖进页面底部 **Attach binaries by dropping them here or selecting them** 的附件区域上传。
+   - **不要只拖进上面的 Release 正文/描述框**；那里生成的只是正文链接，不是 Release 附件，`/releases/latest/download/latest.zip` 会下载不到。
+   - 上传后确认文件名叫 `latest.zip`，并且在发布后 Release 页面的 **Assets** 列表里能看到它。
 5. 点 **Publish release**。
 
 ### 3. 配置插件仓库（让橙月插件管理器能安装）
 
-1. 把项目里的 `repo.json.example` 复制一份，改名为 `repo.json`。
-2. 打开 `repo.json`，把两处占位符替换掉：
-   - `YOUR_GITHUB_USERNAME` → 你的 GitHub 用户名
-   - `YOUR_REPO_NAME` → 仓库名（例如 `mit-timeline-cn`）
+1. 项目根目录已经包含填好本仓库地址的 `repo.json`；如果换了仓库名/用户名，复制 `repo.json.example` 改名 `repo.json` 后修改对应字段：
+   - `RepoUrl`
+   - `DownloadLinkInstall`
+   - `DownloadLinkUpdate`
+   - `DownloadLink`（旧字段，保留用于兼容旧版 Dalamud）
+2. 新版 Dalamud 自定义仓库最关键是 **`DownloadLinkInstall` 和 `DownloadLinkUpdate`** 必须存在且非空；只有 `DownloadLink` 会报 `Value cannot be null (Parameter 'url')`。
 3. 用 GitHub Desktop 提交并推送到 GitHub（步骤同上）。
 4. 别人在橙月的插件安装器里添加自定义仓库：
    - 仓库地址填：`https://github.com/<你的用户名>/<仓库名>/raw/main/repo.json`
    - 然后就能看到“药丸减伤”并安装。
 5. 以后每发一个新版本：
-   - 修改 `MitTimelineCN.csproj` 里的 `<Version>`（以及 `repo.json` 里的 `AssemblyVersion`）
+   - 修改 `MitTimelineCN.csproj` 里的 `<Version>`（以及 `repo.json` 里的 `AssemblyVersion`、`LastUpdate`）
    - 重新构建并上传新的 `latest.zip` 到新的 Release
-   - `DownloadLink` 使用 `/releases/latest/download/latest.zip` 时通常不用改。
+   - `DownloadLinkInstall` / `DownloadLinkUpdate` 使用 `/releases/latest/download/latest.zip` 时通常不用改。
 
 ---
 
@@ -159,6 +163,7 @@ dotnet build -c Release
 - **为什么 `bin/`、`obj/` 没上传？** 那是构建产物，`.gitignore` 会自动忽略。别人克隆源码后自己执行 `dotnet build -c Release` 即可。
 - **为什么 `NuGet.config` 没上传？** 那是本机离线缓存配置，指向本机路径，上传会让别人无法还原。仓库里不使用它；正常联网构建会走 nuget.org。
 - **提示需要登录 / 权限不足？** 检查 GitHub Desktop 右上角账号是否已登录，以及是否对该仓库有写权限。
+- **安装时报 `Value cannot be null (Parameter 'url')`？** 检查仓库根目录的 `repo.json` 里是否有非空的 `DownloadLinkInstall` 和 `DownloadLinkUpdate`；旧版只写 `DownloadLink` 不够。然后再检查 Release 的 Assets 里是否真的有 `latest.zip`。
 - **公开仓库安全吗？** 只要不把密钥提交进去就没事。插件里的 FFLogs Client ID / Secret 存在本机 `%APPDATA%` 的 Dalamud 配置里，不跟随仓库走。
 - **仓库想先私有可以吗？** 可以先 Private 上传备份；但别人无法通过插件仓库安装。要分享给别人时再改成 Public（Settings → General → Change visibility）。
 - **不想公开源码只想发插件？** 可以用私有仓库 + GitHub Release 只公开 zip，但 `repo.json` 公共安装流程会麻烦很多；建议先用公开仓库测试，正式发布前再决定。

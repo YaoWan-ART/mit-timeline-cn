@@ -334,6 +334,8 @@ public sealed partial class MainWindow
             LastActivatedUtc = DateTime.UtcNow,
             TimeOffsetSeconds = source.TimeOffsetSeconds,
             ImportedAtUtc = DateTime.UtcNow,
+            PhaseAnchorSyncEnabled = source.PhaseAnchorSyncEnabled,
+            PhaseAnchors = source.PhaseAnchors.Select(static phase => phase.Clone()).ToList(),
             Mechanics = source.Mechanics.Select(static mechanic => mechanic.Clone()).ToList(),
             Entries = result.Suggestions.Select(ToAutoEntry).ToList(),
         };
