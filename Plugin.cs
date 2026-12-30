@@ -75,12 +75,17 @@ public sealed class Plugin : IDalamudPlugin
     {
         Configuration = PluginInterface.GetPluginConfig() as PluginConfiguration ?? new PluginConfiguration();
         Configuration.Plans ??= new();
+        var targetsMigrated = false;
         foreach (var plan in Configuration.Plans)
         {
             plan.Entries ??= new();
             plan.Mechanics ??= new();
             plan.PhaseAnchors ??= new();
+            targetsMigrated |= MitigationTargetExtensions.NormalizeLegacyTargets(plan);
         }
+
+        if (targetsMigrated)
+            Configuration.Save();
 
         FflogsClient = new FflogsClient(Log);
         ConfigureFflogs();

@@ -28,6 +28,9 @@ public sealed class MitigationPlan
 
     public string ReferencePlayerName { get; set; } = string.Empty;
 
+    /// <summary>队伍里另一名坦克的职业 ID；用于支援减目标的职业名称显示和自动推荐。</summary>
+    public uint CoTankJobId { get; set; }
+
     public double FightDurationSeconds { get; set; }
 
     /// <summary>绑定副本的 TerritoryType；0 表示未绑定。</summary>

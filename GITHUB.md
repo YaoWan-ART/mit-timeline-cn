@@ -33,7 +33,7 @@
    - `repo.json`
    - `repo.json.example`
 6. **不要拖入**：`bin/`、`obj/`、`NuGet.config`，以及 `%APPDATA%\XIVLauncherCN\pluginConfigs\MitTimelineCN.json`（里面有 FFLogs 密钥）。
-7. 页面底部 Commit changes 填 `Initial release v0.3.1`，点 `Commit changes`（或 `Commit changes` 后再确认一次）。
+7. 页面底部 Commit changes 填 `Initial release v0.3.2`，点 `Commit changes`（或 `Commit changes` 后再确认一次）。
 8. 上传成功后，仓库首页能看到 `README.md`、`MitTimelineCN.csproj` 等文件就完成了。
 
 > 网页上传适合第一次上传。以后每改一次代码都重新拖文件太麻烦，建议从下面“一、准备工作”开始安装 GitHub Desktop。
@@ -70,7 +70,7 @@
 cd "C:\Users\12860\Documents\deepseek-harness\default-workspace\MitTimelineCN"
 git init
 git add .
-git commit -m "Initial release v0.3.1"
+git commit -m "Initial release v0.3.2"
 ```
 
 如果 Git 提示不知道你是谁，先执行下面两行（换成你的名字和邮箱），再重新 `git commit`：
@@ -89,7 +89,7 @@ git config --global user.email "你的邮箱"
 1. 打开 GitHub Desktop。
 2. 点左上角 **File → Add local repository...**。
 3. 选择本项目文件夹（例如 `C:\Users\12860\Documents\deepseek-harness\default-workspace\MitTimelineCN`）。
-4. 确认窗口里能看到刚才的提交 `Initial release v0.3.1`。
+4. 确认窗口里能看到刚才的提交 `Initial release v0.3.2`。
 5. 点顶部的 **Publish repository**：
    - Name：比如 `mit-timeline-cn`（只支持英文、数字、`-`、`_`）
    - Description：`FF14 CN Dalamud plugin: import FFLogs mitigation timeline and highlight actions`
@@ -132,8 +132,8 @@ dotnet build -c Release
 ### 2. 在 GitHub 发 Release
 
 1. 打开仓库网页，点右侧 **Releases** → **Draft a new release**。
-2. **Choose a tag**：输入 `v0.3.1`，点 “Create new tag”。
-3. **Release title**：`v0.3.1`
+2. **Choose a tag**：输入 `v0.3.2`，点 “Create new tag”。
+3. **Release title**：`v0.3.2`
 4. 把 `bin\Release\MitTimelineCN\latest.zip` 拖进页面底部 **Attach binaries by dropping them here or selecting them** 的附件区域上传。
    - **不要只拖进上面的 Release 正文/描述框**；那里生成的只是正文链接，不是 Release 附件，`/releases/latest/download/latest.zip` 会下载不到。
    - 上传后确认文件名叫 `latest.zip`，并且在发布后 Release 页面的 **Assets** 列表里能看到它。

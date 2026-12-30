@@ -13,7 +13,8 @@ public static class FflogsImporter
         FflogsPlayer player,
         IReadOnlyList<FflogsCastEvent> events,
         IReadOnlyDictionary<uint, string> abilityNames,
-        IReadOnlySet<int>? tankActorIds = null)
+        IReadOnlyDictionary<int, uint>? actorJobIds = null,
+        uint coTankJobId = 0)
     {
         var warnings = new List<string>();
         var warningSet = new HashSet<string>(StringComparer.Ordinal);
@@ -100,7 +101,7 @@ public static class FflogsImporter
                 ActionId = skill.ActionId,
                 Name = skill.Name,
                 Tags = skill.Tags,
-                Target = InferTarget(skill, ev.TargetId, player.ActorId, tankActorIds),
+                Target = InferTarget(skill, ev.TargetId, player.ActorId, actorJobIds),
                 Note = matchedName is null ? string.Empty : $"FFLogs 原始技能 ID：{ev.AbilityGameId}",
                 Source = TimelineEntrySource.Import,
             });
@@ -124,6 +125,7 @@ public static class FflogsImporter
             EncounterName = fightName,
             ReferenceActorId = player.ActorId,
             ReferencePlayerName = player.Name,
+            CoTankJobId = coTankJobId,
             FightDurationSeconds = fight.DurationSeconds,
             TimeOffsetSeconds = 0,
             ImportedAtUtc = DateTime.UtcNow,
@@ -150,7 +152,7 @@ public static class FflogsImporter
         MitigationSkill skill,
         int targetActorId,
         int referenceActorId,
-        IReadOnlySet<int>? tankActorIds)
+        IReadOnlyDictionary<int, uint>? actorJobIds)
     {
         if (skill.Tags.HasFlag(MitigationTag.PartyMitigation))
             return MitigationTarget.Party;
@@ -158,11 +160,14 @@ public static class FflogsImporter
         if (referenceActorId > 0 && targetActorId == referenceActorId)
             return MitigationTarget.Self;
 
-        if (targetActorId > 0 && tankActorIds is not null && tankActorIds.Contains(targetActorId))
-            return MitigationTarget.CoTank;
-
-        if (targetActorId > 0 && skill.CanUseOnAlly)
-            return MitigationTarget.Other;
+        if (targetActorId > 0
+            && actorJobIds is not null
+            && actorJobIds.TryGetValue(targetActorId, out var targetJobId))
+        {
+            var jobTarget = MitigationTargetExtensions.FromJobId(targetJobId);
+            if (jobTarget.IsTankJobTarget())
+                return jobTarget;
+        }
 
         if (skill.CanUseOnSelf && !skill.CanUseOnAlly)
             return MitigationTarget.Self;

@@ -18,7 +18,7 @@ public sealed partial class MainWindow
     {
         ImGui.TextColored(OkColor, "自动推荐（本地规则，不联网、不使用模型）");
         WrappedColored(
-            "团伤 → 团减；死刑命中自己 → 自身减伤；死刑只命中搭档 → 可对队友使用的支援减（团减不会当支援减）。冷却、充能、升级技能等级和目标归属都会参与过滤。",
+            "团伤 → 团减；死刑命中自己 → 自身减伤；死刑只命中另一名坦克 → 可对队友使用的支援减（团减不会当支援减）。冷却、充能、升级技能等级和目标归属都会参与过滤。",
             MutedColor);
 
         if (ImGui.RadioButton("整场新建（忽略已有条目）##auto-mode-new", autoMode == 1))
@@ -145,6 +145,13 @@ public sealed partial class MainWindow
         {
             WrappedColored(
                 $"有 {result.UnknownTargetTankbusterCount} 个死刑目标未知（旧版机制数据没有目标信息）。请到“机制点”视图点“刷新机制”后再生成。",
+                WarningColor);
+        }
+
+        if (plan.CoTankJobId == 0 && result.SupportSuggestionCount > 0)
+        {
+            WrappedColored(
+                "方案还没有设置另一名坦克的职业，支援减目标无法显示具体职业。请先回时间轴页面的“另一T”职业下拉里设置后再生成。",
                 WarningColor);
         }
 
@@ -328,6 +335,7 @@ public sealed partial class MainWindow
             EncounterName = source.EncounterName,
             ReferenceActorId = source.ReferenceActorId,
             ReferencePlayerName = source.ReferencePlayerName,
+            CoTankJobId = source.CoTankJobId,
             FightDurationSeconds = source.FightDurationSeconds,
             TerritoryTypeId = source.TerritoryTypeId,
             DutyName = source.DutyName,
@@ -355,23 +363,9 @@ public sealed partial class MainWindow
 
     private static TimelineEntry ToAutoEntry(AutoRecommendation suggestion)
     {
-        var targetSuffix = suggestion.Category switch
-        {
-            AutoRecommendationCategory.Party => "团伤",
-            AutoRecommendationCategory.Self => string.IsNullOrWhiteSpace(suggestion.TargetNote)
-                ? "目标：自己"
-                : suggestion.TargetNote,
-            AutoRecommendationCategory.AllySupport => "支援搭档",
-            _ => suggestion.TargetNote,
-        };
-
-        var target = suggestion.Category switch
-        {
-            AutoRecommendationCategory.Party => MitigationTarget.Party,
-            AutoRecommendationCategory.Self => MitigationTarget.Self,
-            AutoRecommendationCategory.AllySupport => MitigationTarget.CoTank,
-            _ => MitigationTarget.None,
-        };
+        var targetSuffix = suggestion.Category == AutoRecommendationCategory.Party
+            ? "全队"
+            : suggestion.TargetNote;
 
         return new TimelineEntry
         {
@@ -379,7 +373,7 @@ public sealed partial class MainWindow
             ActionId = suggestion.ActionId,
             Name = suggestion.SkillName,
             Tags = suggestion.Tags,
-            Target = target,
+            Target = suggestion.Target,
             Note = $"{suggestion.MechanicName}（{targetSuffix}）",
             Source = TimelineEntrySource.Auto,
         };
@@ -391,7 +385,7 @@ public sealed partial class MainWindow
         {
             AutoRecommendationCategory.Party => "团减",
             AutoRecommendationCategory.Self => "自身减伤",
-            AutoRecommendationCategory.AllySupport => "支援搭档",
+            AutoRecommendationCategory.AllySupport => "支援减",
             _ => "-",
         };
     }

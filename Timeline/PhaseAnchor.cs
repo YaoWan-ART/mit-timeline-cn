@@ -4,6 +4,35 @@ using System.Linq;
 
 namespace MitTimelineCN;
 
+public enum PhaseAnchorMode
+{
+    Damage = 0,
+    Cast = 1,
+    SkillId = 2,
+    BossTargetable = 3,
+}
+
+/// <summary>可作为“Boss 可选中”校准的目标（来自参考日志的敌方 actor 名称）。</summary>
+[Serializable]
+public sealed class PhaseTargetableCandidate
+{
+    public int SourceActorId { get; set; }
+
+    public string TargetName { get; set; } = string.Empty;
+
+    public double ReferenceTimeSeconds { get; set; }
+
+    public int HitCount { get; set; }
+
+    public PhaseTargetableCandidate Clone() => new()
+    {
+        SourceActorId = SourceActorId,
+        TargetName = TargetName,
+        ReferenceTimeSeconds = ReferenceTimeSeconds,
+        HitCount = HitCount,
+    };
+}
+
 /// <summary>阶段内可作为校准锚点的伤害技能（按该阶段内首次出现时间排序）。</summary>
 [Serializable]
 public sealed class PhaseAnchorCandidate
@@ -42,6 +71,9 @@ public sealed class PhaseAnchor
     /// <summary>阶段参考起点（相对战斗开始，秒）。</summary>
     public double StartTimeSeconds { get; set; }
 
+    /// <summary>当前启用的校准方式；同一阶段同时只生效一种。</summary>
+    public PhaseAnchorMode Mode { get; set; }
+
     public uint AnchorAbilityId { get; set; }
 
     public string AnchorAbilityName { get; set; } = string.Empty;
@@ -69,14 +101,28 @@ public sealed class PhaseAnchor
 
     public List<PhaseAnchorCandidate> SkillIdCandidates { get; set; } = new();
 
-    public bool HasAnyTrigger =>
-        AnchorAbilityId != 0 || CastTriggerAbilityId != 0 || SkillIdTriggerAbilityId != 0;
+    /// <summary>“Boss 可选中”触发时监视的目标名称。</summary>
+    public string TargetableTargetName { get; set; } = string.Empty;
+
+    public double TargetableReferenceTimeSeconds { get; set; }
+
+    public List<PhaseTargetableCandidate> TargetableCandidates { get; set; } = new();
+
+    public bool HasAnyTrigger => Mode switch
+    {
+        PhaseAnchorMode.Damage => AnchorAbilityId != 0,
+        PhaseAnchorMode.Cast => CastTriggerAbilityId != 0,
+        PhaseAnchorMode.SkillId => SkillIdTriggerAbilityId != 0,
+        PhaseAnchorMode.BossTargetable => !string.IsNullOrWhiteSpace(TargetableTargetName),
+        _ => false,
+    };
 
     public PhaseAnchor Clone() => new()
     {
         Index = Index,
         Name = Name,
         StartTimeSeconds = StartTimeSeconds,
+        Mode = Mode,
         AnchorAbilityId = AnchorAbilityId,
         AnchorAbilityName = AnchorAbilityName,
         AnchorTimeSeconds = AnchorTimeSeconds,
@@ -89,5 +135,8 @@ public sealed class PhaseAnchor
         SkillIdTriggerAbilityName = SkillIdTriggerAbilityName,
         SkillIdTriggerTimeSeconds = SkillIdTriggerTimeSeconds,
         SkillIdCandidates = SkillIdCandidates.Select(static c => c.Clone()).ToList(),
+        TargetableTargetName = TargetableTargetName,
+        TargetableReferenceTimeSeconds = TargetableReferenceTimeSeconds,
+        TargetableCandidates = TargetableCandidates.Select(static c => c.Clone()).ToList(),
     };
 }

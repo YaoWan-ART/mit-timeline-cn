@@ -18,7 +18,8 @@ public static class FflogsPhaseAnchorExtractor
         IReadOnlyList<FflogsDamageEvent> events,
         IReadOnlySet<int> playerActorIds,
         IReadOnlyDictionary<uint, string> abilityNames,
-        IReadOnlyList<FflogsCastEvent>? enemyCasts = null)
+        IReadOnlyList<FflogsCastEvent>? enemyCasts = null,
+        IReadOnlyDictionary<int, string>? actorNames = null)
     {
         var result = new List<PhaseAnchor>();
         if (playerActorIds.Count == 0)
@@ -128,6 +129,13 @@ public static class FflogsPhaseAnchorExtractor
                     enemyCastEvents, startAbsolute, endAbsolute, fight.StartTime, "begincast", abilityNames),
                 SkillIdCandidates = BuildCastCandidates(
                     enemyCastEvents, startAbsolute, endAbsolute, fight.StartTime, "cast", abilityNames),
+                TargetableCandidates = BuildTargetableCandidates(
+                    enemyCastEvents,
+                    orderedDamageEvents,
+                    startAbsolute,
+                    endAbsolute,
+                    fight.StartTime,
+                    actorNames),
             };
 
             if (candidates.Count > 0)
@@ -142,10 +150,8 @@ public static class FflogsPhaseAnchorExtractor
                 phase.AnchorTimeSeconds = phase.StartTimeSeconds;
             }
 
-            // 读条触发：如果最早的读条比首次伤害更早，则自动启用。
-            if (phase.CastCandidates.Count > 0
-                && (phase.AnchorAbilityId == 0
-                    || phase.CastCandidates[0].FirstTimeSeconds < phase.AnchorTimeSeconds - 0.05))
+            // 这些字段记录其他校准方式当前选中的候选；运行时只使用 phase.Mode 指定的那一种。
+            if (phase.CastCandidates.Count > 0)
             {
                 var cast = phase.CastCandidates[0];
                 phase.CastTriggerAbilityId = cast.AbilityId;
@@ -153,18 +159,30 @@ public static class FflogsPhaseAnchorExtractor
                 phase.CastTriggerStartTimeSeconds = cast.FirstTimeSeconds;
             }
 
-            // 技能 ID 触发：如果最早的敌方施放比首次伤害更早，并且不是同一个技能 ID，则自动启用
-            // （同一个 ID 优先使用首次伤害的命中时间，避免读条/施放完成时间与伤害时间的细微差异）。
-            if (phase.SkillIdCandidates.Count > 0
-                && phase.SkillIdCandidates[0].AbilityId != phase.AnchorAbilityId
-                && (phase.AnchorAbilityId == 0
-                    || phase.SkillIdCandidates[0].FirstTimeSeconds < phase.AnchorTimeSeconds - 0.05))
+            if (phase.SkillIdCandidates.Count > 0)
             {
                 var skill = phase.SkillIdCandidates[0];
                 phase.SkillIdTriggerAbilityId = skill.AbilityId;
                 phase.SkillIdTriggerAbilityName = skill.AbilityName;
                 phase.SkillIdTriggerTimeSeconds = skill.FirstTimeSeconds;
             }
+
+            if (phase.TargetableCandidates.Count > 0)
+            {
+                var target = phase.TargetableCandidates[0];
+                phase.TargetableTargetName = target.TargetName;
+                phase.TargetableReferenceTimeSeconds = target.ReferenceTimeSeconds;
+            }
+
+            phase.Mode = candidates.Count > 0
+                ? PhaseAnchorMode.Damage
+                : phase.CastCandidates.Count > 0
+                    ? PhaseAnchorMode.Cast
+                    : phase.SkillIdCandidates.Count > 0
+                        ? PhaseAnchorMode.SkillId
+                        : phase.TargetableCandidates.Count > 0
+                            ? PhaseAnchorMode.BossTargetable
+                            : PhaseAnchorMode.Damage;
 
             result.Add(phase);
         }
@@ -208,6 +226,68 @@ public static class FflogsPhaseAnchorExtractor
         return order
             .Select(id => map[id])
             .OrderBy(static candidate => candidate.FirstTimeSeconds)
+            .ToList();
+    }
+
+    private static List<PhaseTargetableCandidate> BuildTargetableCandidates(
+        IReadOnlyList<FflogsCastEvent> enemyCasts,
+        IReadOnlyList<FflogsDamageEvent> orderedDamageEvents,
+        double startAbsolute,
+        double endAbsolute,
+        double fightStart,
+        IReadOnlyDictionary<int, string>? actorNames)
+    {
+        if (actorNames is null || actorNames.Count == 0)
+            return new List<PhaseTargetableCandidate>();
+
+        // 按名称合并：运行时按对象名匹配，同名 actor 在游戏里无法区分；
+        // 合并后参考时间取同名目标在本阶段最早的事件。
+        var map = new Dictionary<string, PhaseTargetableCandidate>(StringComparer.Ordinal);
+
+        void AddCandidate(int sourceId, double timestamp)
+        {
+            if (sourceId <= 0 || !actorNames.TryGetValue(sourceId, out var name) || string.IsNullOrWhiteSpace(name))
+                return;
+
+            name = name.Trim();
+            var relative = Math.Round((timestamp - fightStart) / 1000.0, 2);
+            if (!map.TryGetValue(name, out var candidate))
+            {
+                candidate = new PhaseTargetableCandidate
+                {
+                    SourceActorId = sourceId,
+                    TargetName = name,
+                    ReferenceTimeSeconds = relative,
+                };
+                map[name] = candidate;
+            }
+            else if (relative < candidate.ReferenceTimeSeconds)
+            {
+                candidate.ReferenceTimeSeconds = relative;
+                candidate.SourceActorId = sourceId;
+            }
+
+            candidate.HitCount++;
+        }
+
+        foreach (var ev in enemyCasts)
+        {
+            if (ev.Timestamp >= startAbsolute && ev.Timestamp < endAbsolute)
+                AddCandidate(ev.SourceId, ev.Timestamp);
+        }
+
+        foreach (var ev in orderedDamageEvents)
+        {
+            if (ev.Timestamp >= startAbsolute && ev.Timestamp < endAbsolute)
+                AddCandidate(ev.SourceId, ev.Timestamp);
+        }
+
+        // 默认目标取本阶段最早开始行动的敌方 actor，通常就是阶段开始时的主目标；
+        // 其余候选按出现时间排序，方便手动改选。
+        return map.Values
+            .OrderBy(static candidate => candidate.ReferenceTimeSeconds)
+            .ThenByDescending(static candidate => candidate.HitCount)
+            .ThenBy(static candidate => candidate.SourceActorId)
             .ToList();
     }
 

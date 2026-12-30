@@ -141,10 +141,15 @@ public static class TimelineRules
             return mechanic.TargetCount > 0 ? $"{mechanic.TargetCount} 人" : "多人";
 
         var relation = GetTankbusterRelation(plan, mechanic);
+        var coTankTarget = MitigationTargetExtensions.FromJobId(plan.CoTankJobId);
+        var hasCoTankTarget = coTankTarget.IsTankJobTarget();
+        var coTankName = hasCoTankTarget ? coTankTarget.ToChinese() : string.Empty;
         return relation switch
         {
-            TankbusterTargetRelation.Self => mechanic.TargetCount > 1 ? "自己 + 搭档" : "自己",
-            TankbusterTargetRelation.Ally => mechanic.TargetCount > 1 ? "搭档 + 其他" : "搭档",
+            TankbusterTargetRelation.Self => mechanic.TargetCount > 1 && hasCoTankTarget
+                ? $"自己 + {coTankName}"
+                : "自己",
+            TankbusterTargetRelation.Ally => hasCoTankTarget ? coTankName : "目标未知",
             _ => "目标未知",
         };
     }

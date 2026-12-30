@@ -173,6 +173,13 @@ public sealed partial class MainWindow
             ImGui.EndTable();
         }
 
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextUnformatted("另一T");
+        ImGui.SameLine();
+        DrawCoTankJobSelector(plan);
+        ImGui.SameLine();
+        ImGui.TextColored(MutedColor, "支援减目标的职业（FFLogs 导入/刷新会自动识别）");
+
         if (showDutyPicker)
             DrawDutyPicker(plan);
 
@@ -207,6 +214,41 @@ public sealed partial class MainWindow
             DrawAutoRecommendationView(plan);
         else
             DrawPhaseAnchorsView(plan);
+    }
+
+    private void DrawCoTankJobSelector(MitigationPlan plan)
+    {
+        var currentJobName = plan.CoTankJobId == 0
+            ? "未设置"
+            : MitigationLibrary.GetJobName(plan.CoTankJobId);
+        if (string.IsNullOrWhiteSpace(currentJobName))
+            currentJobName = "未设置";
+
+        ImGui.SetNextItemWidth(Scaled(140));
+        if (!ImGui.BeginCombo("##cotank-job-select", currentJobName))
+            return;
+
+        if (ImGui.Selectable("未设置##cotank-job-option-0", plan.CoTankJobId == 0))
+        {
+            plan.CoTankJobId = 0;
+            Config.Save();
+            SetStatus("已清除另一名坦克的职业设置；已有条目的目标不会改变。");
+            ImGui.CloseCurrentPopup();
+        }
+
+        foreach (var (jobId, jobName) in MitigationLibrary.TankJobs)
+        {
+            if (ImGui.Selectable($"{jobName}##cotank-job-option-{jobId}", plan.CoTankJobId == jobId))
+            {
+                plan.CoTankJobId = jobId;
+                MitigationTargetExtensions.NormalizeLegacyTargets(plan);
+                Config.Save();
+                SetStatus($"已把支援减目标职业设为 {jobName}。");
+                ImGui.CloseCurrentPopup();
+            }
+        }
+
+        ImGui.EndCombo();
     }
 
     private void DrawJobSelector(MitigationPlan plan)
@@ -361,9 +403,9 @@ public sealed partial class MainWindow
         }
 
         ImGui.TableSetupColumn("时间", ImGuiTableColumnFlags.WidthFixed, Scaled(60));
-        ImGui.TableSetupColumn("技能", ImGuiTableColumnFlags.WidthFixed, Scaled(170));
-        ImGui.TableSetupColumn("目标", ImGuiTableColumnFlags.WidthFixed, Scaled(55));
-        ImGui.TableSetupColumn("类型", ImGuiTableColumnFlags.WidthFixed, Scaled(120));
+        ImGui.TableSetupColumn("技能", ImGuiTableColumnFlags.WidthFixed, Scaled(165));
+        ImGui.TableSetupColumn("目标", ImGuiTableColumnFlags.WidthFixed, Scaled(80));
+        ImGui.TableSetupColumn("类型", ImGuiTableColumnFlags.WidthFixed, Scaled(110));
         ImGui.TableSetupColumn("备注", ImGuiTableColumnFlags.WidthStretch);
         ImGui.TableSetupColumn("编辑", ImGuiTableColumnFlags.WidthFixed, Scaled(55));
         ImGui.TableSetupColumn("删除", ImGuiTableColumnFlags.WidthFixed, Scaled(55));
@@ -444,7 +486,7 @@ public sealed partial class MainWindow
         ImGui.SetNextItemWidth(Scaled(260));
         DrawSkillSelector("技能", "edit-skill", ref editEntryActionId, plan, selectorTime, planLevel, editingEntry);
         ImGui.SameLine();
-        ImGui.SetNextItemWidth(Scaled(95));
+        ImGui.SetNextItemWidth(Scaled(115));
         DrawTargetSelector("目标", "edit-target", ref editEntryTarget);
         ImGui.SameLine();
 
@@ -529,7 +571,7 @@ public sealed partial class MainWindow
         ImGui.SetNextItemWidth(Scaled(260));
         DrawSkillSelector("技能", "manual-skill", ref manualActionId, plan, selectorTime, planLevel, null);
         ImGui.SameLine();
-        ImGui.SetNextItemWidth(Scaled(95));
+        ImGui.SetNextItemWidth(Scaled(115));
         DrawTargetSelector("目标", "manual-target", ref manualTarget);
 
         ImGui.SetNextItemWidth(Scaled(520));
@@ -624,9 +666,11 @@ public sealed partial class MainWindow
     {
         MitigationTarget.None,
         MitigationTarget.Self,
-        MitigationTarget.CoTank,
         MitigationTarget.Party,
-        MitigationTarget.Other,
+        MitigationTarget.Paladin,
+        MitigationTarget.Warrior,
+        MitigationTarget.DarkKnight,
+        MitigationTarget.Gunbreaker,
     };
 
     private static void DrawTargetSelector(string label, string id, ref MitigationTarget target)
@@ -773,6 +817,5 @@ public sealed partial class MainWindow
         autoRecommendation = null;
         autoRecommendationPlanId = string.Empty;
         showAutoUncovered = false;
-        selectedAnchorPhaseIndex = 0;
     }
 }

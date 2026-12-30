@@ -18,6 +18,7 @@ public sealed class AutoRecommendation
     public string SkillName { get; init; } = string.Empty;
     public MitigationTag Tags { get; init; }
     public AutoRecommendationCategory Category { get; init; }
+    public MitigationTarget Target { get; init; }
     public string MechanicName { get; init; } = string.Empty;
     public string TargetNote { get; init; } = string.Empty;
 }
@@ -166,8 +167,9 @@ public static class AutoPlanner
                 SkillName = chosen.Name,
                 Tags = chosen.Tags,
                 Category = AutoRecommendationCategory.Party,
+                Target = MitigationTarget.Party,
                 MechanicName = mechanic.Name,
-                TargetNote = "团伤",
+                TargetNote = "全队",
             });
         }
 
@@ -202,7 +204,7 @@ public static class AutoPlanner
                 else
                 {
                     reason = supportSkills.Count == 0
-                        ? "当前职业没有可对搭档使用的支援减"
+                        ? "当前职业没有可对队友使用的支援减"
                         : "支援减都在冷却/等级不够";
                 }
 
@@ -218,9 +220,12 @@ public static class AutoPlanner
 
             tracker.Add(chosen, mechanic.TimeSeconds);
 
+            var coTankTarget = MitigationTargetExtensions.FromJobId(plan.CoTankJobId);
+            var hasCoTankTarget = coTankTarget.IsTankJobTarget();
+            var coTankName = hasCoTankTarget ? coTankTarget.ToChinese() : "无";
             var targetNote = isSelf
-                ? (mechanic.TargetCount > 1 ? "目标：自己 + 搭档" : "目标：自己")
-                : (mechanic.TargetCount > 1 ? "支援搭档 + 其他" : "支援搭档");
+                ? (mechanic.TargetCount > 1 && hasCoTankTarget ? $"自己 + {coTankName}" : "自己")
+                : coTankName;
 
             suggestions.Add(new AutoRecommendation
             {
@@ -229,6 +234,7 @@ public static class AutoPlanner
                 SkillName = chosen.Name,
                 Tags = chosen.Tags,
                 Category = isSelf ? AutoRecommendationCategory.Self : AutoRecommendationCategory.AllySupport,
+                Target = isSelf ? MitigationTarget.Self : coTankTarget,
                 MechanicName = mechanic.Name,
                 TargetNote = targetNote,
             });

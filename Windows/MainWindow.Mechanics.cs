@@ -12,6 +12,7 @@ public sealed partial class MainWindow
     private sealed record MechanicsRefreshResult(
         List<MechanicMarker> Mechanics,
         List<PhaseAnchor> PhaseAnchors,
+        uint CoTankJobId,
         string Warning);
 
     private void DrawMechanicsSection(MitigationPlan plan)
@@ -62,7 +63,7 @@ public sealed partial class MainWindow
         if (staleTargetCount > 0)
         {
             WrappedColored(
-                $"有 {staleTargetCount} 个死刑没有受击目标数据（旧版机制）。请点“刷新机制”重新提取，自动推荐才能判断是自己还是搭档。",
+                $"有 {staleTargetCount} 个死刑没有受击目标数据（旧版机制）。请点“刷新机制”重新提取，自动推荐才能判断是自己还是另一名坦克。",
                 WarningColor);
         }
 
@@ -269,7 +270,8 @@ public sealed partial class MainWindow
             return relation switch
             {
                 TankbusterTargetRelation.Self => MitigationTarget.Self,
-                TankbusterTargetRelation.Ally when skill.CanUseOnAlly => MitigationTarget.CoTank,
+                TankbusterTargetRelation.Ally when skill.CanUseOnAlly =>
+                    MitigationTargetExtensions.FromJobId(plan.CoTankJobId),
                 _ => MitigationTarget.None,
             };
         }
@@ -277,7 +279,7 @@ public sealed partial class MainWindow
         if (skill.CanUseOnSelf && !skill.CanUseOnAlly)
             return MitigationTarget.Self;
         if (skill.CanUseOnAlly && !skill.CanUseOnSelf)
-            return MitigationTarget.CoTank;
+            return MitigationTargetExtensions.FromJobId(plan.CoTankJobId);
 
         return MitigationTarget.None;
     }
@@ -377,6 +379,7 @@ public sealed partial class MainWindow
 
         var code = plan.ReportCode;
         var fightId = plan.FightId;
+        var referenceActorId = plan.ReferenceActorId;
         var client = plugin.FflogsClient;
 
         mechanicsTask = Task.Run(async () =>
@@ -417,14 +420,34 @@ public sealed partial class MainWindow
                 Plugin.Log.Warning(ex, "刷新阶段锚点时拉取敌方读条失败。");
             }
 
+            var actorNames = new Dictionary<int, string>();
+            try
+            {
+                actorNames = await client.GetActorNamesAsync(code).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                warning = (warning.Length > 0 ? warning + "\n" : string.Empty)
+                    + "NPC 名称拉取失败，Boss可选中校准候选不可用：" + ex.Message;
+                Plugin.Log.Warning(ex, "刷新阶段锚点时拉取 NPC 名称失败。");
+            }
+
             var phaseAnchors = FflogsPhaseAnchorExtractor.Build(
                 fight,
                 damageEvents,
                 playerActorIds,
                 abilityNames,
-                enemyCasts);
+                enemyCasts,
+                actorNames);
 
-            return new MechanicsRefreshResult(mechanics, phaseAnchors, warning);
+            var coTankJobId = referenceActorId > 0
+                ? players
+                    .Where(p => p.Role == "tank" && p.ActorId > 0 && p.ActorId != referenceActorId)
+                    .Select(p => MitigationLibrary.JobIdFromFflogsType(p.Type))
+                    .FirstOrDefault(static id => id != 0)
+                : 0;
+
+            return new MechanicsRefreshResult(mechanics, phaseAnchors, coTankJobId, warning);
         });
     }
 
@@ -445,6 +468,10 @@ public sealed partial class MainWindow
 
             LocalizeMechanics(mechanics);
             LocalizePhaseAnchors(phaseAnchors);
+
+            if (refresh.CoTankJobId != 0)
+                plan.CoTankJobId = refresh.CoTankJobId;
+            MitigationTargetExtensions.NormalizeLegacyTargets(plan);
 
             var manual = plan.Mechanics
                 .Where(static m => m.Source == MechanicMarkerSource.Manual)

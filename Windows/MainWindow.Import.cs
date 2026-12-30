@@ -364,6 +364,21 @@ public sealed partial class MainWindow
             .Where(static p => p.Role == "tank" && p.ActorId > 0)
             .Select(static p => p.ActorId)
             .ToHashSet();
+        var actorJobIds = new Dictionary<int, uint>();
+        foreach (var fightPlayer in fightPlayers)
+        {
+            if (fightPlayer.ActorId <= 0)
+                continue;
+
+            var jobId = MitigationLibrary.JobIdFromFflogsType(fightPlayer.Type);
+            if (jobId != 0)
+                actorJobIds[fightPlayer.ActorId] = jobId;
+        }
+
+        var coTankJobId = fightPlayers
+            .Where(p => p.Role == "tank" && p.ActorId > 0 && p.ActorId != player.ActorId)
+            .Select(p => MitigationLibrary.JobIdFromFflogsType(p.Type))
+            .FirstOrDefault(static id => id != 0);
         var client = plugin.FflogsClient;
 
         errorMessage = string.Empty;
@@ -383,7 +398,15 @@ public sealed partial class MainWindow
                 Plugin.Log.Debug("获取 masterData 失败，按技能 ID 继续导入：" + ex.Message);
             }
 
-            var result = FflogsImporter.BuildPlan(code, currentReport, fight, player, casts, abilityNames, tankActorIds);
+            var result = FflogsImporter.BuildPlan(
+                code,
+                currentReport,
+                fight,
+                player,
+                casts,
+                abilityNames,
+                actorJobIds,
+                coTankJobId);
 
             try
             {
@@ -406,12 +429,23 @@ public sealed partial class MainWindow
                     result.Warnings.Add("敌方读条拉取失败，阶段锚点只使用首次伤害：" + ex.Message);
                 }
 
+                var actorNames = new Dictionary<int, string>();
+                try
+                {
+                    actorNames = await client.GetActorNamesAsync(code).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    result.Warnings.Add("NPC 名称拉取失败，Boss可选中校准候选不可用：" + ex.Message);
+                }
+
                 result.Plan.PhaseAnchors = FflogsPhaseAnchorExtractor.Build(
                     fight,
                     damageEvents,
                     playerActorIds,
                     abilityNames,
-                    enemyCasts);
+                    enemyCasts,
+                    actorNames);
             }
             catch (Exception ex)
             {

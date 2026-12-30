@@ -15,11 +15,12 @@ using FFXIVClientStructs.FFXIV.Client.Game.Object;
 namespace MitTimelineCN;
 
 /// <summary>
-/// 监听游戏收到的 ActionEffect 包和可选中角色的读条条，识别阶段锚点：
-/// - 首次伤害锚点（ActionEffect）
-/// - 可选技能 ID 触发（ActionEffect）
-/// - 可选读条触发（Boss 读条条）
-/// 任一触发命中时把播放时间轴对齐到该触发在参考日志中的时间。
+/// 监听游戏事件，按阶段启用一种校准方式：
+/// - 首次伤害/伤害（ActionEffect 技能 ID）
+/// - 读条（Boss 读条条）
+/// - 技能 ID（ActionEffect 技能 ID）
+/// - Boss 可选中（目标可选中状态从不 true 变 true）
+/// 任一阶段同时只生效选中的那一种。
 /// </summary>
 public sealed unsafe class PhaseAnchorTracker : IDisposable
 {
@@ -39,6 +40,10 @@ public sealed unsafe class PhaseAnchorTracker : IDisposable
     private bool watchingEnabled;
     private string lastTriggeredLabel = string.Empty;
     private string statusText = "阶段锚点：未播放";
+
+    private string targetableWatchName = string.Empty;
+    private bool targetableWasTargetable;
+    private bool targetableWatchInitialized;
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate void ActionEffectReceiveDelegate(
@@ -98,11 +103,18 @@ public sealed unsafe class PhaseAnchorTracker : IDisposable
         {
             SetWatching(false);
             DrainQueue();
+            ResetTargetableWatchState();
             statusText = "阶段锚点：自动校准已关闭（/mits p 可手动对齐）";
             return;
         }
 
         SetWatching(true);
+
+        if (ProcessTargetableTrigger())
+        {
+            UpdateStatus(plan);
+            return;
+        }
 
         if (ProcessCastTriggers())
         {
@@ -140,18 +152,14 @@ public sealed unsafe class PhaseAnchorTracker : IDisposable
         }
 
         var anchor = validAnchors[nextAnchorIndex];
-        var referenceTime = GetManualReferenceTime(anchor);
-        if (!ApplyAnchor(anchor, referenceTime, "手动", anchor.AnchorAbilityId != 0
-                ? anchor.AnchorAbilityName
-                : anchor.CastTriggerAbilityId != 0
-                    ? anchor.CastTriggerAbilityName
-                    : anchor.SkillIdTriggerAbilityName))
+        var referenceTime = GetReferenceTime(anchor);
+        if (!ApplyAnchor(anchor, referenceTime, GetModeLabel(anchor.Mode), GetPrimaryAnchorName(anchor)))
         {
             message = "当前无法校准时间轴。";
             return false;
         }
 
-        message = $"已手动对齐 {anchor.Name}（锚点 {GetPrimaryAnchorName(anchor)}，参考 {PlaybackService.FormatTime(referenceTime)}）。";
+        message = $"已手动对齐 {anchor.Name}（{GetModeLabel(anchor.Mode)}：{GetPrimaryAnchorName(anchor)}，参考 {PlaybackService.FormatTime(referenceTime)}）。";
         UpdateStatus(plan);
         return true;
     }
@@ -177,6 +185,7 @@ public sealed unsafe class PhaseAnchorTracker : IDisposable
         suppressedCastAbilityIds.Clear();
         watchingEnabled = false;
         watchedAbilityIds = Array.Empty<uint>();
+        ResetTargetableWatchState();
     }
 
     private void SetWatching(bool enabled)
@@ -197,13 +206,69 @@ public sealed unsafe class PhaseAnchorTracker : IDisposable
         }
 
         var next = validAnchors[nextAnchorIndex];
-        var ids = new List<uint>(2);
-        if (next.AnchorAbilityId != 0)
-            ids.Add(next.AnchorAbilityId);
-        if (next.SkillIdTriggerAbilityId != 0 && next.SkillIdTriggerAbilityId != next.AnchorAbilityId)
-            ids.Add(next.SkillIdTriggerAbilityId);
+        switch (next.Mode)
+        {
+            case PhaseAnchorMode.Damage when next.AnchorAbilityId != 0:
+                watchedAbilityIds = new[] { next.AnchorAbilityId };
+                break;
+            case PhaseAnchorMode.SkillId when next.SkillIdTriggerAbilityId != 0:
+                watchedAbilityIds = new[] { next.SkillIdTriggerAbilityId };
+                break;
+            default:
+                watchedAbilityIds = Array.Empty<uint>();
+                break;
+        }
+    }
 
-        watchedAbilityIds = ids.ToArray();
+    private bool ProcessTargetableTrigger()
+    {
+        if (nextAnchorIndex >= validAnchors.Count)
+            return false;
+
+        var anchor = validAnchors[nextAnchorIndex];
+        if (anchor.Mode != PhaseAnchorMode.BossTargetable
+            || string.IsNullOrWhiteSpace(anchor.TargetableTargetName))
+        {
+            return false;
+        }
+
+        var targetName = anchor.TargetableTargetName;
+        var currentlyTargetable = IsTargetable(targetName);
+
+        if (!targetableWatchInitialized
+            || !string.Equals(targetableWatchName, targetName, StringComparison.Ordinal))
+        {
+            targetableWatchName = targetName;
+            targetableWasTargetable = currentlyTargetable;
+            targetableWatchInitialized = true;
+            return false;
+        }
+
+        var becameTargetable = currentlyTargetable && !targetableWasTargetable;
+        targetableWasTargetable = currentlyTargetable;
+
+        if (!becameTargetable)
+            return false;
+
+        if (!ApplyAnchor(anchor, anchor.TargetableReferenceTimeSeconds, "Boss可选中", targetName))
+            return false;
+
+        ResetTargetableWatchState();
+        return true;
+    }
+
+    private bool IsTargetable(string targetName)
+    {
+        foreach (var gameObject in objectTable)
+        {
+            if (!gameObject.IsTargetable)
+                continue;
+
+            if (string.Equals(gameObject.Name.ToString().Trim(), targetName.Trim(), StringComparison.Ordinal))
+                return true;
+        }
+
+        return false;
     }
 
     private bool ProcessCastTriggers()
@@ -219,7 +284,7 @@ public sealed unsafe class PhaseAnchorTracker : IDisposable
             return false;
 
         var anchor = validAnchors[nextAnchorIndex];
-        if (anchor.CastTriggerAbilityId == 0)
+        if (anchor.Mode != PhaseAnchorMode.Cast || anchor.CastTriggerAbilityId == 0)
             return false;
 
         var castId = anchor.CastTriggerAbilityId;
@@ -265,12 +330,12 @@ public sealed unsafe class PhaseAnchorTracker : IDisposable
                 continue;
 
             var anchor = validAnchors[nextAnchorIndex];
-            if (anchor.AnchorAbilityId == abilityId)
+            if (anchor.Mode == PhaseAnchorMode.Damage && anchor.AnchorAbilityId == abilityId)
             {
                 if (ApplyAnchor(anchor, anchor.AnchorTimeSeconds, "首次伤害", anchor.AnchorAbilityName))
                     return;
             }
-            else if (anchor.SkillIdTriggerAbilityId == abilityId)
+            else if (anchor.Mode == PhaseAnchorMode.SkillId && anchor.SkillIdTriggerAbilityId == abilityId)
             {
                 if (ApplyAnchor(
                         anchor,
@@ -284,7 +349,7 @@ public sealed unsafe class PhaseAnchorTracker : IDisposable
             else
             {
                 log.Debug(
-                    $"阶段锚点监听：收到 {abilityId}，但不是 {anchor.Name} 当前等待的首次伤害/技能ID触发。");
+                    $"阶段锚点监听：收到 {abilityId}，但不是 {anchor.Name} 当前启用的锚点。");
             }
         }
     }
@@ -301,6 +366,7 @@ public sealed unsafe class PhaseAnchorTracker : IDisposable
         nextAnchorIndex++;
         lastTriggeredLabel = $"{anchor.Name}（{triggerType}）";
         receivedAbilityIds.Clear();
+        ResetTargetableWatchState();
         UpdateWatchedIds();
 
         log.Information(
@@ -321,23 +387,22 @@ public sealed unsafe class PhaseAnchorTracker : IDisposable
         if (nextAnchorIndex < validAnchors.Count)
         {
             var next = validAnchors[nextAnchorIndex];
-            var triggers = new List<string>();
-            if (next.AnchorAbilityId != 0)
-                triggers.Add("首次伤害");
-            if (next.CastTriggerAbilityId != 0)
-                triggers.Add("读条");
-            if (next.SkillIdTriggerAbilityId != 0)
-                triggers.Add("技能ID");
-
-            statusText = triggers.Count == 0
-                ? $"阶段锚点：等待 {next.Name} 锚点"
-                : $"阶段锚点：等待 {next.Name} 锚点（{string.Join(" / ", triggers)}）";
+            statusText = next.Mode == PhaseAnchorMode.BossTargetable
+                ? $"阶段锚点：等待 {next.Name}（Boss可选中：{next.TargetableTargetName}）"
+                : $"阶段锚点：等待 {next.Name}（{GetModeLabel(next.Mode)}）";
             return;
         }
 
         statusText = string.IsNullOrEmpty(lastTriggeredLabel)
             ? "阶段锚点：已全部校准"
             : $"阶段锚点：已全部校准（最后 {lastTriggeredLabel}）";
+    }
+
+    private void ResetTargetableWatchState()
+    {
+        targetableWatchName = string.Empty;
+        targetableWasTargetable = false;
+        targetableWatchInitialized = false;
     }
 
     private void ClearRuntimeState()
@@ -354,6 +419,7 @@ public sealed unsafe class PhaseAnchorTracker : IDisposable
         suppressedCastAbilityIds.Clear();
         watchingEnabled = false;
         watchedAbilityIds = Array.Empty<uint>();
+        ResetTargetableWatchState();
         statusText = "阶段锚点：未播放";
     }
 
@@ -405,6 +471,8 @@ public sealed unsafe class PhaseAnchorTracker : IDisposable
         {
             builder.Append(anchor.Index)
                 .Append(':')
+                .Append((int)anchor.Mode)
+                .Append(':')
                 .Append(anchor.AnchorAbilityId)
                 .Append(':')
                 .Append(anchor.AnchorTimeSeconds.ToString("0.00", CultureInfo.InvariantCulture))
@@ -416,6 +484,10 @@ public sealed unsafe class PhaseAnchorTracker : IDisposable
                 .Append(anchor.SkillIdTriggerAbilityId)
                 .Append(':')
                 .Append(anchor.SkillIdTriggerTimeSeconds.ToString("0.00", CultureInfo.InvariantCulture))
+                .Append(':')
+                .Append(anchor.TargetableTargetName)
+                .Append(':')
+                .Append(anchor.TargetableReferenceTimeSeconds.ToString("0.00", CultureInfo.InvariantCulture))
                 .Append('|');
         }
 
@@ -449,21 +521,37 @@ public sealed unsafe class PhaseAnchorTracker : IDisposable
         }
     }
 
-    private static double GetManualReferenceTime(PhaseAnchor anchor)
+    private static double GetReferenceTime(PhaseAnchor anchor)
     {
-        if (anchor.AnchorAbilityId != 0)
-            return anchor.AnchorTimeSeconds;
-        if (anchor.CastTriggerAbilityId != 0)
-            return anchor.CastTriggerStartTimeSeconds;
-        return anchor.SkillIdTriggerTimeSeconds;
+        return anchor.Mode switch
+        {
+            PhaseAnchorMode.Damage => anchor.AnchorTimeSeconds,
+            PhaseAnchorMode.Cast => anchor.CastTriggerStartTimeSeconds,
+            PhaseAnchorMode.SkillId => anchor.SkillIdTriggerTimeSeconds,
+            PhaseAnchorMode.BossTargetable => anchor.TargetableReferenceTimeSeconds,
+            _ => anchor.AnchorTimeSeconds,
+        };
+    }
+
+    private static string GetModeLabel(PhaseAnchorMode mode)
+    {
+        return mode switch
+        {
+            PhaseAnchorMode.Cast => "读条",
+            PhaseAnchorMode.SkillId => "技能ID",
+            PhaseAnchorMode.BossTargetable => "Boss可选中",
+            _ => "首次伤害",
+        };
     }
 
     private static string GetPrimaryAnchorName(PhaseAnchor anchor)
     {
-        if (anchor.AnchorAbilityId != 0)
-            return anchor.AnchorAbilityName;
-        if (anchor.CastTriggerAbilityId != 0)
-            return anchor.CastTriggerAbilityName;
-        return anchor.SkillIdTriggerAbilityName;
+        return anchor.Mode switch
+        {
+            PhaseAnchorMode.Cast => anchor.CastTriggerAbilityName,
+            PhaseAnchorMode.SkillId => anchor.SkillIdTriggerAbilityName,
+            PhaseAnchorMode.BossTargetable => anchor.TargetableTargetName,
+            _ => anchor.AnchorAbilityName,
+        };
     }
 }

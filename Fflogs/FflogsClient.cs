@@ -232,6 +232,51 @@ public sealed class FflogsClient
         return names;
     }
 
+    /// <summary>拉取报告里的 NPC actor 名称，用于“Boss 可选中”锚点的目标选择。</summary>
+    public async Task<Dictionary<int, string>> GetActorNamesAsync(string code, CancellationToken ct = default)
+    {
+        const string query = """
+            query Actors($code: String!) {
+              reportData {
+                report(code: $code) {
+                  masterData {
+                    actors(type: "NPC") {
+                      id
+                      name
+                    }
+                  }
+                }
+              }
+            }
+            """;
+
+        var data = await PostGraphqlAsync(query, new Dictionary<string, object?>
+        {
+            ["code"] = code,
+        }, ct).ConfigureAwait(false);
+
+        var names = new Dictionary<int, string>();
+        var report = GetReportElement(data);
+        if (report is null
+            || !report.Value.TryGetProperty("masterData", out var masterData)
+            || masterData.ValueKind != JsonValueKind.Object
+            || !masterData.TryGetProperty("actors", out var actors)
+            || actors.ValueKind != JsonValueKind.Array)
+        {
+            return names;
+        }
+
+        foreach (var actor in actors.EnumerateArray())
+        {
+            var id = GetInt(actor, "id");
+            var name = GetString(actor, "name");
+            if (id is not null && id.Value > 0 && !string.IsNullOrWhiteSpace(name))
+                names[id.Value] = name;
+        }
+
+        return names;
+    }
+
     public async Task<List<FflogsCastEvent>> GetCastsAsync(
         string code,
         FflogsFight fight,
