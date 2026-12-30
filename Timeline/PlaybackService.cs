@@ -1,0 +1,274 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Threading;
+using Dalamud.Game.ClientState.Conditions;
+using Dalamud.Plugin.Services;
+
+namespace MitTimelineCN;
+
+/// <summary>
+/// 负责“当前播放时间 → 当前应高亮的技能集合”。
+/// 高亮数组会被 hook 线程并发读取，因此每次整体替换引用。
+/// </summary>
+public sealed class PlaybackService : IDisposable
+{
+    private readonly PluginConfiguration config;
+    private readonly CombatTimer timer;
+    private readonly ICondition condition;
+    private readonly IClientState clientState;
+    private readonly IPlayerState playerState;
+    private readonly IPluginLog log;
+    private readonly Stopwatch previewStopwatch = new();
+
+    private uint[] highlightedActions = Array.Empty<uint>();
+    private bool previewActive;
+
+    public PlaybackService(
+        PluginConfiguration config,
+        CombatTimer timer,
+        ICondition condition,
+        IClientState clientState,
+        IPlayerState playerState,
+        IPluginLog log)
+    {
+        this.config = config;
+        this.timer = timer;
+        this.condition = condition;
+        this.clientState = clientState;
+        this.playerState = playerState;
+        this.log = log;
+    }
+
+    public bool IsPreviewActive => previewActive;
+
+    public bool IsPlaying => previewActive || timer.IsRunning;
+
+    public bool IsManual => !previewActive && timer.IsRunning && timer.IsManual;
+
+    public bool IsCombatAuto => !previewActive && timer.IsRunning && !timer.IsManual;
+
+    public double CurrentTimeSeconds { get; private set; }
+
+    public bool IsActivePlanCompatible { get; private set; } = true;
+
+    public bool IsInCombat => condition[ConditionFlag.InCombat];
+
+    public string StatusText
+    {
+        get
+        {
+            if (previewActive)
+                return $"预览播放 {FormatTime(CurrentTimeSeconds)}";
+            if (timer.IsRunning)
+                return $"{(timer.IsManual ? "手动计时" : "战斗计时")} {FormatTime(timer.ElapsedSeconds)}";
+            return "待机";
+        }
+    }
+
+    public void Update()
+    {
+        timer.Update();
+
+        var plan = config.GetActivePlan();
+
+        var currentJobId = playerState.IsLoaded
+            ? MitigationLibrary.NormalizeJobId(playerState.ClassJob.RowId)
+            : 0u;
+        var inDuty = condition[ConditionFlag.BoundByDuty] || condition[ConditionFlag.BoundByDuty56];
+        var compatible = plan is null
+                         || PlanMatcher.MatchesContext(
+                             plan,
+                             clientState.TerritoryType,
+                             currentJobId,
+                             inDuty,
+                             config.AutoSwitchPlan);
+        IsActivePlanCompatible = compatible;
+
+        double elapsed;
+        var active = false;
+
+        if (previewActive)
+        {
+            elapsed = previewStopwatch.Elapsed.TotalSeconds;
+            var previewEnd = GetPreviewEndSeconds(plan);
+            if (plan is null || elapsed > previewEnd)
+            {
+                previewStopwatch.Reset();
+                previewActive = false;
+                elapsed = 0;
+            }
+            else
+            {
+                active = true;
+            }
+        }
+        else if (timer.IsRunning)
+        {
+            elapsed = timer.ElapsedSeconds;
+            active = true;
+        }
+        else
+        {
+            elapsed = 0;
+        }
+
+        if (!active)
+        {
+            CurrentTimeSeconds = 0;
+            SetHighlights(Array.Empty<uint>());
+            return;
+        }
+
+        CurrentTimeSeconds = elapsed;
+
+        if (!config.HighlightEnabled || plan is null)
+        {
+            SetHighlights(Array.Empty<uint>());
+            return;
+        }
+
+        // 预览模式不受“仅在战斗中”限制；其余模式按配置决定。
+        if (!previewActive && config.HighlightOnlyInCombat && !condition[ConditionFlag.InCombat])
+        {
+            SetHighlights(Array.Empty<uint>());
+            return;
+        }
+
+        // 自动战斗计时必须匹配当前副本/职业；手动 /mits start 属于明确操作，不拦。
+        if (!previewActive && !timer.IsManual && !compatible)
+        {
+            SetHighlights(Array.Empty<uint>());
+            return;
+        }
+
+        var effectiveTime = elapsed + config.TimeOffsetSeconds + plan.TimeOffsetSeconds;
+        HashSet<uint>? set = null;
+
+        foreach (var entry in plan.Entries)
+        {
+            if (effectiveTime >= entry.TimeSeconds - config.LeadSeconds
+                && effectiveTime <= entry.TimeSeconds + config.LingerSeconds)
+            {
+                set ??= new HashSet<uint>();
+                set.Add(entry.ActionId);
+            }
+        }
+
+        if (set is null || set.Count == 0)
+        {
+            SetHighlights(Array.Empty<uint>());
+            return;
+        }
+
+        var next = new uint[set.Count];
+        set.CopyTo(next);
+
+        if (!ArraysEqual(next, Volatile.Read(ref highlightedActions)))
+            Volatile.Write(ref highlightedActions, next);
+    }
+
+    public bool StartPreview()
+    {
+        var plan = config.GetActivePlan();
+        if (plan is null || plan.Entries.Count == 0)
+            return false;
+
+        previewStopwatch.Restart();
+        previewActive = true;
+        timer.Stop();
+        CurrentTimeSeconds = 0;
+        SetHighlights(Array.Empty<uint>());
+        log.Debug("开始时间轴测试播放。");
+        return true;
+    }
+
+    public void StopPreview()
+    {
+        previewStopwatch.Reset();
+        previewActive = false;
+        CurrentTimeSeconds = 0;
+        SetHighlights(Array.Empty<uint>());
+    }
+
+    public void StartManual()
+    {
+        StopPreview();
+        timer.StartManual();
+    }
+
+    public void Stop()
+    {
+        StopPreview();
+        timer.Stop();
+        CurrentTimeSeconds = 0;
+        SetHighlights(Array.Empty<uint>());
+    }
+
+    public void Reset()
+    {
+        StopPreview();
+        timer.Reset();
+        CurrentTimeSeconds = 0;
+        SetHighlights(Array.Empty<uint>());
+    }
+
+    /// <summary>供原生高亮 hook 调用：只读、无锁。</summary>
+    public bool IsActionHighlighted(uint actionId)
+        => Array.IndexOf(Volatile.Read(ref highlightedActions), actionId) >= 0;
+
+    public uint[] GetHighlightedActionsSnapshot()
+        => Volatile.Read(ref highlightedActions);
+
+    public void Dispose()
+    {
+        StopPreview();
+        SetHighlights(Array.Empty<uint>());
+        previewStopwatch.Reset();
+    }
+
+    private double GetPreviewEndSeconds(MitigationPlan? plan)
+    {
+        if (plan is null)
+            return 0;
+
+        if (plan.FightDurationSeconds > 0)
+            return plan.FightDurationSeconds + config.LingerSeconds + 1.0;
+
+        if (plan.Entries.Count == 0)
+            return 0;
+
+        return plan.MaxEntryTimeSeconds + config.LingerSeconds + 2.0;
+    }
+
+    private void SetHighlights(uint[] next)
+    {
+        if (!ArraysEqual(next, Volatile.Read(ref highlightedActions)))
+            Volatile.Write(ref highlightedActions, next);
+    }
+
+    private static bool ArraysEqual(uint[] a, uint[] b)
+    {
+        if (ReferenceEquals(a, b))
+            return true;
+        if (a.Length != b.Length)
+            return false;
+
+        for (var i = 0; i < a.Length; i++)
+        {
+            if (a[i] != b[i])
+                return false;
+        }
+
+        return true;
+    }
+
+    public static string FormatTime(double seconds)
+    {
+        if (double.IsNaN(seconds) || double.IsInfinity(seconds) || seconds < 0)
+            seconds = 0;
+
+        var span = TimeSpan.FromSeconds(seconds);
+        return $"{(int)span.TotalMinutes}:{span.Seconds:00}.{span.Milliseconds / 100}";
+    }
+}

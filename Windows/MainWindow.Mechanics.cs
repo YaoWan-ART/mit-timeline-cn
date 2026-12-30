@@ -1,0 +1,426 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Numerics;
+using System.Threading.Tasks;
+using Dalamud.Bindings.ImGui;
+
+namespace MitTimelineCN.Windows;
+
+public sealed partial class MainWindow
+{
+    private void DrawMechanicsSection(MitigationPlan plan)
+    {
+        var raidwideCount = plan.Mechanics.Count(static m => m.Kind == MechanicKind.Raidwide);
+        var tankbusterCount = plan.Mechanics.Count(static m => m.Kind == MechanicKind.Tankbuster);
+        var otherCount = plan.Mechanics.Count(static m => m.Kind == MechanicKind.Other);
+
+        ImGui.TextUnformatted("搜索");
+        ImGui.SameLine();
+        ImGui.SetNextItemWidth(Scaled(210));
+        ImGui.InputText("##mechanic-search", ref mechanicSearch, 128);
+
+        ImGui.SameLine();
+        if (ImGui.RadioButton($"全部 {plan.Mechanics.Count}##mech-filter-all", mechanicFilter == 0))
+            mechanicFilter = 0;
+        ImGui.SameLine();
+        if (ImGui.RadioButton($"团伤 {raidwideCount}##mech-filter-party", mechanicFilter == 1))
+            mechanicFilter = 1;
+        ImGui.SameLine();
+        if (ImGui.RadioButton($"死刑 {tankbusterCount}##mech-filter-tank", mechanicFilter == 2))
+            mechanicFilter = 2;
+        ImGui.SameLine();
+        if (ImGui.RadioButton($"其他 {otherCount}##mech-filter-other", mechanicFilter == 3))
+            mechanicFilter = 3;
+
+        var filtered = new List<MechanicMarker>();
+        var search = mechanicSearch.Trim();
+        foreach (var mechanic in plan.Mechanics)
+        {
+            if (!MatchesMechanicFilter(mechanic))
+                continue;
+            if (search.Length > 0
+                && !mechanic.Name.Contains(search, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            filtered.Add(mechanic);
+        }
+
+        WrappedColored(
+            $"显示 {filtered.Count} / {plan.Mechanics.Count} 个机制；点“＋减伤”选择技能，条目时间会设为该机制的伤害落点。",
+            MutedColor);
+
+        var staleTargetCount = plan.Mechanics.Count(
+            static m => m.Kind == MechanicKind.Tankbuster && m.TargetActorIds.Count == 0);
+        if (staleTargetCount > 0)
+        {
+            WrappedColored(
+                $"有 {staleTargetCount} 个死刑没有受击目标数据（旧版机制）。请点“刷新机制”重新提取，自动推荐才能判断是自己还是搭档。",
+                WarningColor);
+        }
+
+        if (!string.IsNullOrEmpty(plan.ReportCode) && plan.FightId > 0)
+        {
+            if (ImGui.Button($"刷新机制##refresh-mechanics-{plan.Id}") && !IsBusy)
+                StartMechanicsRefresh(plan);
+
+            if (IsBusy && mechanicsTask is not null)
+            {
+                ImGui.SameLine();
+                ImGui.TextColored(WarningColor, "正在刷新...");
+            }
+        }
+        else
+        {
+            ImGui.TextColored(MutedColor, "这个方案不是从 FFLogs 导入的，只能手动添加机制。");
+        }
+
+        ImGui.SameLine();
+        if (ImGui.Button(
+                showManualMechanicForm
+                    ? "收起手动机制##toggle-manual-mechanic"
+                    : "＋ 手动添加机制##toggle-manual-mechanic"))
+        {
+            showManualMechanicForm = !showManualMechanicForm;
+        }
+
+        DrawDeleteMechanicConfirm(plan);
+
+        if (showManualMechanicForm)
+            DrawManualMechanicAdd(plan);
+
+        if (filtered.Count == 0)
+        {
+            ImGui.TextColored(
+                MutedColor,
+                plan.Mechanics.Count == 0
+                    ? "还没有机制点。导入的 FFLogs 方案可以点“刷新机制”；也可以点“＋ 手动添加机制”。"
+                    : "当前搜索/筛选条件下没有机制点。");
+        }
+        else
+        {
+            DrawMechanicsTable(plan, filtered);
+        }
+    }
+
+    private bool MatchesMechanicFilter(MechanicMarker mechanic)
+    {
+        return mechanicFilter switch
+        {
+            1 => mechanic.Kind == MechanicKind.Raidwide,
+            2 => mechanic.Kind == MechanicKind.Tankbuster,
+            3 => mechanic.Kind == MechanicKind.Other,
+            _ => true,
+        };
+    }
+
+    private void DrawMechanicsTable(MitigationPlan plan, List<MechanicMarker> mechanics)
+    {
+        if (!ImGui.BeginTable(
+                $"##mechanics-{plan.Id}",
+                7,
+                ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY | ImGuiTableFlags.SizingStretchProp,
+                new Vector2(0, Scaled(360))))
+        {
+            return;
+        }
+
+        ImGui.TableSetupColumn("时间", ImGuiTableColumnFlags.WidthFixed, Scaled(60));
+        ImGui.TableSetupColumn("类型", ImGuiTableColumnFlags.WidthFixed, Scaled(50));
+        ImGui.TableSetupColumn("目标", ImGuiTableColumnFlags.WidthFixed, Scaled(75));
+        ImGui.TableSetupColumn("机制", ImGuiTableColumnFlags.WidthStretch);
+        ImGui.TableSetupColumn("添加减伤", ImGuiTableColumnFlags.WidthFixed, Scaled(90));
+        ImGui.TableSetupColumn("删除", ImGuiTableColumnFlags.WidthFixed, Scaled(55));
+        ImGui.TableSetupColumn("##pad", ImGuiTableColumnFlags.WidthFixed, Scaled(18));
+        ImGui.TableHeadersRow();
+
+        for (var i = 0; i < mechanics.Count; i++)
+        {
+            var mechanic = mechanics[i];
+            ImGui.TableNextRow();
+
+            ImGui.TableNextColumn();
+            ImGui.TextUnformatted(PlaybackService.FormatTime(mechanic.TimeSeconds));
+
+            ImGui.TableNextColumn();
+            var kindColor = mechanic.Kind switch
+            {
+                MechanicKind.Raidwide => new Vector4(0.55f, 0.78f, 1f, 1f),
+                MechanicKind.Tankbuster => new Vector4(1f, 0.58f, 0.45f, 1f),
+                _ => MutedColor,
+            };
+            ImGui.TextColored(kindColor, mechanic.Kind.ToChinese());
+
+            ImGui.TableNextColumn();
+            var targetLabel = mechanic.Kind == MechanicKind.Tankbuster
+                ? TimelineRules.DescribeTarget(plan, mechanic)
+                : (mechanic.TargetCount > 0 ? $"{mechanic.TargetCount} 人" : "-");
+            ImGui.TextColored(
+                targetLabel == "目标未知" ? WarningColor : MutedColor,
+                targetLabel);
+
+            ImGui.TableNextColumn();
+            if (mechanic.Source == MechanicMarkerSource.Manual)
+                ImGui.TextColored(WarningColor, "[手动] " + mechanic.Name);
+            else
+                ImGui.TextUnformatted(mechanic.Name);
+
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip($"目标：{TimelineRules.DescribeTarget(plan, mechanic)}");
+
+            ImGui.TableNextColumn();
+            var popupId = $"mech-add-popup-{plan.Id}-{i}";
+            if (ImGui.Button($"＋减伤##mech-add-{plan.Id}-{i}"))
+                ImGui.OpenPopup(popupId);
+
+            if (ImGui.BeginPopup(popupId))
+            {
+                var planLevel = ResolvePlanLevel(plan);
+                ImGui.TextColored(
+                    MutedColor,
+                    $"{PlaybackService.FormatTime(mechanic.TimeSeconds)}  {mechanic.Name} · 目标：{TimelineRules.DescribeTarget(plan, mechanic)}");
+                ImGui.Separator();
+
+                var skills = TimelineRules.GetEffectiveSkills(plan.JobId, planLevel);
+                if (skills.Count == 0)
+                    ImGui.TextColored(MutedColor, "当前职业/等级没有可用技能。");
+
+                foreach (var skill in skills)
+                {
+                    var available = TimelineRules.IsSkillAvailable(plan, skill, mechanic.TimeSeconds, planLevel);
+                    var state = available ? string.Empty : "  [冷却中]";
+                    var itemLabel =
+                        $"{skill.Name}  [{skill.Tags.ToChinese()}]{state}##mech-add-item-{plan.Id}-{i}-{skill.ActionId}";
+                    if (ImGui.Selectable(
+                            itemLabel,
+                            false,
+                            available ? ImGuiSelectableFlags.None : ImGuiSelectableFlags.Disabled))
+                    {
+                        AddMitigationForMechanic(plan, mechanic, skill);
+                        ImGui.CloseCurrentPopup();
+                        break;
+                    }
+                }
+
+                ImGui.EndPopup();
+            }
+
+            ImGui.TableNextColumn();
+            if (ImGui.SmallButton($"删除##mech-del-{plan.Id}-{i}"))
+                pendingDeleteMechanic = mechanic;
+        }
+
+        ImGui.EndTable();
+    }
+
+    private void AddMitigationForMechanic(MitigationPlan plan, MechanicMarker mechanic, MitigationSkill skill)
+    {
+        var time = Math.Round(mechanic.TimeSeconds, 2);
+        var planLevel = ResolvePlanLevel(plan);
+
+        if (plan.Entries.Any(e => e.ActionId == skill.ActionId && Math.Abs(e.TimeSeconds - time) < 0.05))
+        {
+            SetError($"在 {PlaybackService.FormatTime(time)} 已经存在同技能“{skill.Name}”的条目。");
+            return;
+        }
+
+        if (!TimelineRules.IsSkillAvailable(plan, skill, time, planLevel, null))
+        {
+            SetError($"技能“{skill.Name}”在 {PlaybackService.FormatTime(time)} 处于冷却中或未达到等级要求，不能添加。");
+            return;
+        }
+
+        plan.Entries.Add(new TimelineEntry
+        {
+            TimeSeconds = time,
+            ActionId = skill.ActionId,
+            Name = skill.Name,
+            Tags = skill.Tags,
+            Note = mechanic.Name,
+            Source = TimelineEntrySource.Manual,
+        });
+        plan.SortEntries();
+        editingEntry = null;
+        pendingDeleteEntry = null;
+        Config.Save();
+        SetStatus(
+            $"已为机制“{mechanic.Name}”添加减伤：{skill.Name}（{PlaybackService.FormatTime(time)}）。可在“减伤时间轴”里查看。");
+    }
+
+    private void DrawDeleteMechanicConfirm(MitigationPlan plan)
+    {
+        if (pendingDeleteMechanic is null)
+            return;
+
+        if (!plan.Mechanics.Contains(pendingDeleteMechanic))
+        {
+            pendingDeleteMechanic = null;
+            return;
+        }
+
+        WrappedColored(
+            $"确认删除机制“{pendingDeleteMechanic.Name}” @ {PlaybackService.FormatTime(pendingDeleteMechanic.TimeSeconds)}？已添加的减伤条目不会被删除。",
+            WarningColor);
+
+        if (ImGui.Button("确认删除##confirm-mechanic-delete"))
+        {
+            plan.Mechanics.Remove(pendingDeleteMechanic);
+            pendingDeleteMechanic = null;
+            Config.Save();
+            SetStatus("机制点已删除。");
+        }
+
+        ImGui.SameLine();
+        if (ImGui.Button("取消##cancel-mechanic-delete"))
+            pendingDeleteMechanic = null;
+
+        ImGui.Separator();
+    }
+
+    private void DrawManualMechanicAdd(MitigationPlan plan)
+    {
+        ImGui.Separator();
+        ImGui.TextColored(OkColor, "手动添加机制");
+
+        ImGui.SetNextItemWidth(Scaled(130));
+        ImGui.InputFloat("时间（秒）##manual-mech-time", ref manualMechanicTime, 0.1f, 1f, "%.2f");
+        ImGui.SameLine();
+        ImGui.SetNextItemWidth(Scaled(280));
+        ImGui.InputText("名称##manual-mech-name", ref manualMechanicName, 128);
+
+        ImGui.TextUnformatted("类型：");
+        ImGui.SameLine();
+        if (ImGui.RadioButton("团伤##manual-mech-raidwide", manualMechanicKind == MechanicKind.Raidwide))
+            manualMechanicKind = MechanicKind.Raidwide;
+        ImGui.SameLine();
+        if (ImGui.RadioButton("死刑##manual-mech-tankbuster", manualMechanicKind == MechanicKind.Tankbuster))
+            manualMechanicKind = MechanicKind.Tankbuster;
+        ImGui.SameLine();
+        if (ImGui.RadioButton("其他##manual-mech-other", manualMechanicKind == MechanicKind.Other))
+            manualMechanicKind = MechanicKind.Other;
+
+        ImGui.SameLine();
+        if (ImGui.Button("添加机制##manual-mech-add"))
+        {
+            var name = manualMechanicName.Trim();
+            if (name.Length == 0)
+            {
+                SetError("请填写机制名称。");
+                return;
+            }
+
+            var time = float.IsNaN(manualMechanicTime) || float.IsInfinity(manualMechanicTime)
+                ? 0f
+                : Math.Max(0f, manualMechanicTime);
+
+            plan.Mechanics.Add(new MechanicMarker
+            {
+                TimeSeconds = Math.Round(time, 2),
+                Name = name,
+                Kind = manualMechanicKind,
+                Source = MechanicMarkerSource.Manual,
+                AbilityGameId = 0,
+            });
+            plan.SortMechanics();
+            pendingDeleteMechanic = null;
+            Config.Save();
+            manualMechanicName = string.Empty;
+            SetStatus($"已手动添加机制：{name}（{PlaybackService.FormatTime(time)}）。");
+        }
+
+        ImGui.Separator();
+    }
+
+    private void StartMechanicsRefresh(MitigationPlan plan)
+    {
+        if (IsBusy || string.IsNullOrEmpty(plan.ReportCode) || plan.FightId <= 0)
+            return;
+
+        mechanicsTaskPlanId = plan.Id;
+        errorMessage = string.Empty;
+        statusMessage = "正在从 FFLogs 刷新机制点...";
+
+        var code = plan.ReportCode;
+        var fightId = plan.FightId;
+        var client = plugin.FflogsClient;
+
+        mechanicsTask = Task.Run(async () =>
+        {
+            var report = await client.GetReportAsync(code).ConfigureAwait(false);
+            var fight = report.Fights.FirstOrDefault(f => f.Id == fightId)
+                        ?? throw new FflogsException($"报告里找不到战斗 #{fightId}。");
+
+            var players = await client.GetPlayersAsync(code, fightId).ConfigureAwait(false);
+            var abilityNames = await client.GetAbilityNamesAsync(code).ConfigureAwait(false);
+            var damageEvents = await client.GetDamageTakenAsync(code, fight).ConfigureAwait(false);
+
+            var playerActorIds = players
+                .Where(static p => p.ActorId > 0)
+                .Select(static p => p.ActorId)
+                .ToHashSet();
+            var tankActorIds = players
+                .Where(static p => p.Role == "tank" && p.ActorId > 0)
+                .Select(static p => p.ActorId)
+                .ToHashSet();
+
+            return FflogsMechanicsExtractor.Extract(
+                fight,
+                damageEvents,
+                playerActorIds,
+                tankActorIds,
+                abilityNames);
+        });
+    }
+
+    private void HandleMechanicsTask(Task<List<MechanicMarker>> task)
+    {
+        var planId = mechanicsTaskPlanId;
+        mechanicsTaskPlanId = string.Empty;
+
+        try
+        {
+            var mechanics = task.GetAwaiter().GetResult();
+            var plan = Config.Plans.FirstOrDefault(p => string.Equals(p.Id, planId, StringComparison.Ordinal));
+            if (plan is null)
+                return;
+
+            LocalizeMechanics(mechanics);
+
+            var manual = plan.Mechanics
+                .Where(static m => m.Source == MechanicMarkerSource.Manual)
+                .ToList();
+            mechanics.AddRange(manual);
+            mechanics.Sort(static (a, b) => a.TimeSeconds.CompareTo(b.TimeSeconds));
+
+            plan.Mechanics = mechanics;
+            pendingDeleteMechanic = null;
+            var removedAuto = plan.Entries.RemoveAll(static e => e.Source == TimelineEntrySource.Auto);
+            autoRecommendation = null;
+            Config.Save();
+
+            var importedCount = mechanics.Count(static m => m.Source == MechanicMarkerSource.Import);
+            SetStatus(
+                $"已刷新方案《{plan.Name}》的机制点：{importedCount} 个自动机制。" +
+                (removedAuto > 0 ? $"已清除 {removedAuto} 条旧的自动推荐条目。" : string.Empty));
+        }
+        catch (Exception ex)
+        {
+            HandleAsyncError(ex, "刷新机制");
+        }
+    }
+
+    private static void LocalizeMechanics(IEnumerable<MechanicMarker> mechanics)
+    {
+        foreach (var mechanic in mechanics)
+        {
+            if (mechanic.AbilityGameId == 0)
+                continue;
+
+            var localized = Plugin.ResolveActionName(mechanic.AbilityGameId, mechanic.Name);
+            if (!string.IsNullOrWhiteSpace(localized))
+                mechanic.Name = localized;
+        }
+    }
+}
