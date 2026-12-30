@@ -11,7 +11,8 @@ public sealed partial class MainWindow
 {
     private sealed record MechanicsRefreshResult(
         List<MechanicMarker> Mechanics,
-        List<PhaseAnchor> PhaseAnchors);
+        List<PhaseAnchor> PhaseAnchors,
+        string Warning);
 
     private void DrawMechanicsSection(MitigationPlan plan)
     {
@@ -242,6 +243,7 @@ public sealed partial class MainWindow
             ActionId = skill.ActionId,
             Name = skill.Name,
             Tags = skill.Tags,
+            Target = InferEntryTarget(plan, mechanic, skill),
             Note = mechanic.Name,
             Source = TimelineEntrySource.Manual,
         });
@@ -251,6 +253,33 @@ public sealed partial class MainWindow
         Config.Save();
         SetStatus(
             $"已为机制“{mechanic.Name}”添加减伤：{skill.Name}（{PlaybackService.FormatTime(time)}）。可在“减伤时间轴”里查看。");
+    }
+
+    private static MitigationTarget InferEntryTarget(
+        MitigationPlan plan,
+        MechanicMarker mechanic,
+        MitigationSkill skill)
+    {
+        if (skill.Tags.HasFlag(MitigationTag.PartyMitigation))
+            return MitigationTarget.Party;
+
+        if (mechanic.Kind == MechanicKind.Tankbuster)
+        {
+            var relation = TimelineRules.GetTankbusterRelation(plan, mechanic);
+            return relation switch
+            {
+                TankbusterTargetRelation.Self => MitigationTarget.Self,
+                TankbusterTargetRelation.Ally when skill.CanUseOnAlly => MitigationTarget.CoTank,
+                _ => MitigationTarget.None,
+            };
+        }
+
+        if (skill.CanUseOnSelf && !skill.CanUseOnAlly)
+            return MitigationTarget.Self;
+        if (skill.CanUseOnAlly && !skill.CanUseOnSelf)
+            return MitigationTarget.CoTank;
+
+        return MitigationTarget.None;
     }
 
     private void DrawDeleteMechanicConfirm(MitigationPlan plan)
@@ -375,13 +404,27 @@ public sealed partial class MainWindow
                 playerActorIds,
                 tankActorIds,
                 abilityNames);
+
+            var warning = string.Empty;
+            var enemyCasts = new List<FflogsCastEvent>();
+            try
+            {
+                enemyCasts = await client.GetEnemyCastsAsync(code, fight).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                warning = "敌方读条拉取失败，阶段锚点只使用首次伤害：" + ex.Message;
+                Plugin.Log.Warning(ex, "刷新阶段锚点时拉取敌方读条失败。");
+            }
+
             var phaseAnchors = FflogsPhaseAnchorExtractor.Build(
                 fight,
                 damageEvents,
                 playerActorIds,
-                abilityNames);
+                abilityNames,
+                enemyCasts);
 
-            return new MechanicsRefreshResult(mechanics, phaseAnchors);
+            return new MechanicsRefreshResult(mechanics, phaseAnchors, warning);
         });
     }
 
@@ -395,6 +438,7 @@ public sealed partial class MainWindow
             var refresh = task.GetAwaiter().GetResult();
             var mechanics = refresh.Mechanics;
             var phaseAnchors = refresh.PhaseAnchors;
+            var warning = refresh.Warning;
             var plan = Config.Plans.FirstOrDefault(p => string.Equals(p.Id, planId, StringComparison.Ordinal));
             if (plan is null)
                 return;
@@ -421,7 +465,8 @@ public sealed partial class MainWindow
             var importedCount = mechanics.Count(static m => m.Source == MechanicMarkerSource.Import);
             SetStatus(
                 $"已刷新方案《{plan.Name}》：{importedCount} 个自动机制、{phaseAnchors.Count} 个阶段锚点。" +
-                (removedAuto > 0 ? $"已清除 {removedAuto} 条旧的自动推荐条目。" : string.Empty));
+                (removedAuto > 0 ? $"已清除 {removedAuto} 条旧的自动推荐条目。" : string.Empty) +
+                (warning.Length > 0 ? $"\n{warning}" : string.Empty));
         }
         catch (Exception ex)
         {
@@ -433,12 +478,9 @@ public sealed partial class MainWindow
     {
         foreach (var anchor in anchors)
         {
-            foreach (var candidate in anchor.Candidates)
-            {
-                var localized = Plugin.ResolveActionName(candidate.AbilityId, candidate.AbilityName);
-                if (!string.IsNullOrWhiteSpace(localized))
-                    candidate.AbilityName = localized;
-            }
+            LocalizeCandidates(anchor.Candidates);
+            LocalizeCandidates(anchor.CastCandidates);
+            LocalizeCandidates(anchor.SkillIdCandidates);
 
             if (anchor.AnchorAbilityId != 0)
             {
@@ -446,6 +488,30 @@ public sealed partial class MainWindow
                 if (!string.IsNullOrWhiteSpace(localized))
                     anchor.AnchorAbilityName = localized;
             }
+
+            if (anchor.CastTriggerAbilityId != 0)
+            {
+                var localized = Plugin.ResolveActionName(anchor.CastTriggerAbilityId, anchor.CastTriggerAbilityName);
+                if (!string.IsNullOrWhiteSpace(localized))
+                    anchor.CastTriggerAbilityName = localized;
+            }
+
+            if (anchor.SkillIdTriggerAbilityId != 0)
+            {
+                var localized = Plugin.ResolveActionName(anchor.SkillIdTriggerAbilityId, anchor.SkillIdTriggerAbilityName);
+                if (!string.IsNullOrWhiteSpace(localized))
+                    anchor.SkillIdTriggerAbilityName = localized;
+            }
+        }
+    }
+
+    private static void LocalizeCandidates(IEnumerable<PhaseAnchorCandidate> candidates)
+    {
+        foreach (var candidate in candidates)
+        {
+            var localized = Plugin.ResolveActionName(candidate.AbilityId, candidate.AbilityName);
+            if (!string.IsNullOrWhiteSpace(localized))
+                candidate.AbilityName = localized;
         }
     }
 

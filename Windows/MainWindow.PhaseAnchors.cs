@@ -8,11 +8,13 @@ namespace MitTimelineCN.Windows;
 
 public sealed partial class MainWindow
 {
+    private int selectedAnchorPhaseIndex;
+
     private void DrawPhaseAnchorsView(MitigationPlan plan)
     {
         ImGui.TextColored(OkColor, "阶段锚点（按 P 校准时间轴）");
         WrappedColored(
-            "自动锚点取该阶段内第一个玩家受伤的技能 ID；P2 起在该技能命中时自动把时间轴跳到它的参考时间。P1 从战斗开始计时，不使用锚点。可手动改选该阶段的其他伤害技能。",
+            "首次伤害锚点取该阶段内第一个玩家受伤的技能 ID；P2 起读条触发、技能ID触发和首次伤害锚点任一命中都会把时间轴跳到对应参考时间。P1 从战斗开始计时，不使用锚点。可手动改选各阶段的伤害/读条/技能ID。",
             MutedColor);
 
         var syncEnabled = plan.PhaseAnchorSyncEnabled;
@@ -65,12 +67,12 @@ public sealed partial class MainWindow
             return;
         }
 
-        if (ImGui.Button($"全部恢复自动锚点##anchor-reset-all-{plan.Id}"))
+        if (ImGui.Button($"全部恢复自动首次伤害##anchor-reset-all-{plan.Id}"))
         {
             foreach (var phase in plan.PhaseAnchors)
                 SetPhaseAnchorToAuto(phase);
             Config.Save();
-            SetStatus("已把所有阶段锚点恢复为各阶段第一条伤害。");
+            SetStatus("已把所有阶段的首次伤害锚点恢复为各阶段第一条伤害。");
         }
 
         var warnings = new List<string>();
@@ -173,6 +175,130 @@ public sealed partial class MainWindow
 
         foreach (var warning in warnings.Distinct().Take(5))
             WrappedColored(warning, WarningColor);
+
+        DrawExtraPhaseTriggers(plan);
+    }
+
+    private void DrawExtraPhaseTriggers(MitigationPlan plan)
+    {
+        if (plan.PhaseAnchors.Count == 0)
+            return;
+
+        selectedAnchorPhaseIndex = Math.Clamp(selectedAnchorPhaseIndex, 0, plan.PhaseAnchors.Count - 1);
+        var selected = plan.PhaseAnchors[selectedAnchorPhaseIndex];
+
+        ImGui.Separator();
+        ImGui.TextColored(OkColor, "附加校准触发（读条 / 技能ID）");
+        WrappedColored(
+            "首次伤害锚点始终启用；读条触发和技能ID触发可以分别启用。任一触发命中都会校准该阶段，选择“无”可关闭。",
+            MutedColor);
+
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextUnformatted("阶段");
+        ImGui.SameLine();
+        ImGui.SetNextItemWidth(Scaled(150));
+        if (ImGui.BeginCombo($"##anchor-extra-phase-{plan.Id}", selected.Name))
+        {
+            for (var i = 0; i < plan.PhaseAnchors.Count; i++)
+            {
+                var phase = plan.PhaseAnchors[i];
+                var isSelected = i == selectedAnchorPhaseIndex;
+                if (ImGui.Selectable($"{phase.Name}  起点 {PlaybackService.FormatTime(phase.StartTimeSeconds)}##anchor-extra-phase-option-{plan.Id}-{i}", isSelected))
+                {
+                    selectedAnchorPhaseIndex = i;
+                    ImGui.CloseCurrentPopup();
+                    break;
+                }
+            }
+
+            ImGui.EndCombo();
+        }
+
+        ImGui.SameLine();
+        ImGui.TextColored(MutedColor, $"阶段起点 {PlaybackService.FormatTime(selected.StartTimeSeconds)}");
+
+        ImGui.SetNextItemWidth(Scaled(420));
+        var castPreview = selected.CastTriggerAbilityId == 0
+            ? "无"
+            : $"{selected.CastTriggerAbilityName}  ({PlaybackService.FormatTime(selected.CastTriggerStartTimeSeconds)})";
+        if (ImGui.BeginCombo($"读条触发##anchor-cast-trigger-{plan.Id}-{selected.Index}", castPreview))
+        {
+            if (ImGui.Selectable($"无##anchor-cast-none-{plan.Id}-{selected.Index}", selected.CastTriggerAbilityId == 0))
+            {
+                selected.CastTriggerAbilityId = 0;
+                selected.CastTriggerAbilityName = string.Empty;
+                selected.CastTriggerStartTimeSeconds = 0;
+                Config.Save();
+                SetStatus($"{selected.Name} 已关闭读条触发。");
+                ImGui.CloseCurrentPopup();
+            }
+
+            foreach (var candidate in selected.CastCandidates)
+            {
+                var label =
+                    $"{PlaybackService.FormatTime(candidate.FirstTimeSeconds)}  {candidate.AbilityName}  (ID {candidate.AbilityId})##anchor-cast-option-{plan.Id}-{selected.Index}-{candidate.AbilityId}";
+                if (ImGui.Selectable(label, candidate.AbilityId == selected.CastTriggerAbilityId))
+                {
+                    selected.CastTriggerAbilityId = candidate.AbilityId;
+                    selected.CastTriggerAbilityName = candidate.AbilityName;
+                    selected.CastTriggerStartTimeSeconds = candidate.FirstTimeSeconds;
+                    Config.Save();
+                    SetStatus(
+                        $"{selected.Name} 读条触发已设为 {candidate.AbilityName}（{PlaybackService.FormatTime(candidate.FirstTimeSeconds)}）。");
+                    ImGui.CloseCurrentPopup();
+                    break;
+                }
+            }
+
+            ImGui.EndCombo();
+        }
+
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("在游戏里检测到该技能读条时，对齐到读条开始的参考时间。");
+
+        ImGui.SetNextItemWidth(Scaled(420));
+        var skillPreview = selected.SkillIdTriggerAbilityId == 0
+            ? "无"
+            : $"{selected.SkillIdTriggerAbilityName}  ({PlaybackService.FormatTime(selected.SkillIdTriggerTimeSeconds)})";
+        if (ImGui.BeginCombo($"技能ID触发##anchor-skillid-trigger-{plan.Id}-{selected.Index}", skillPreview))
+        {
+            if (ImGui.Selectable($"无##anchor-skillid-none-{plan.Id}-{selected.Index}", selected.SkillIdTriggerAbilityId == 0))
+            {
+                selected.SkillIdTriggerAbilityId = 0;
+                selected.SkillIdTriggerAbilityName = string.Empty;
+                selected.SkillIdTriggerTimeSeconds = 0;
+                Config.Save();
+                SetStatus($"{selected.Name} 已关闭技能ID触发。");
+                ImGui.CloseCurrentPopup();
+            }
+
+            foreach (var candidate in selected.SkillIdCandidates)
+            {
+                var label =
+                    $"{PlaybackService.FormatTime(candidate.FirstTimeSeconds)}  {candidate.AbilityName}  (ID {candidate.AbilityId})##anchor-skillid-option-{plan.Id}-{selected.Index}-{candidate.AbilityId}";
+                if (ImGui.Selectable(label, candidate.AbilityId == selected.SkillIdTriggerAbilityId))
+                {
+                    selected.SkillIdTriggerAbilityId = candidate.AbilityId;
+                    selected.SkillIdTriggerAbilityName = candidate.AbilityName;
+                    selected.SkillIdTriggerTimeSeconds = candidate.FirstTimeSeconds;
+                    Config.Save();
+                    SetStatus(
+                        $"{selected.Name} 技能ID触发已设为 {candidate.AbilityName}（{PlaybackService.FormatTime(candidate.FirstTimeSeconds)}）。");
+                    ImGui.CloseCurrentPopup();
+                    break;
+                }
+            }
+
+            ImGui.EndCombo();
+        }
+
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("在游戏里检测到该技能命中/结算时，对齐到该技能在日志里的参考时间。");
+
+        if (selected.CastCandidates.Count == 0)
+            WrappedColored($"{selected.Name} 没有可用的敌方读条候选。", MutedColor);
+        if (selected.SkillIdCandidates.Count == 0)
+            WrappedColored($"{selected.Name} 没有可用的敌方施放候选。", MutedColor);
     }
 
     private static void SetPhaseAnchorToAuto(PhaseAnchor phase)

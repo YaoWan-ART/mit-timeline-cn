@@ -383,7 +383,7 @@ public sealed partial class MainWindow
                 Plugin.Log.Debug("获取 masterData 失败，按技能 ID 继续导入：" + ex.Message);
             }
 
-            var result = FflogsImporter.BuildPlan(code, currentReport, fight, player, casts, abilityNames);
+            var result = FflogsImporter.BuildPlan(code, currentReport, fight, player, casts, abilityNames, tankActorIds);
 
             try
             {
@@ -395,11 +395,23 @@ public sealed partial class MainWindow
                     tankActorIds,
                     abilityNames);
                 result.Plan.Mechanics = mechanics;
+
+                var enemyCasts = new List<FflogsCastEvent>();
+                try
+                {
+                    enemyCasts = await client.GetEnemyCastsAsync(code, fight).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    result.Warnings.Add("敌方读条拉取失败，阶段锚点只使用首次伤害：" + ex.Message);
+                }
+
                 result.Plan.PhaseAnchors = FflogsPhaseAnchorExtractor.Build(
                     fight,
                     damageEvents,
                     playerActorIds,
-                    abilityNames);
+                    abilityNames,
+                    enemyCasts);
             }
             catch (Exception ex)
             {

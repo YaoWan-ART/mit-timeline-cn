@@ -11,6 +11,9 @@ public sealed class TimelineEntry
 
     public MitigationTag Tags { get; set; }
 
+    /// <summary>技能目标（支援减/团减在减伤轴里显示给谁）。</summary>
+    public MitigationTarget Target { get; set; }
+
     public string Note { get; set; } = string.Empty;
 
     /// <summary>"import" 或 "manual"。</summary>
@@ -22,6 +25,7 @@ public sealed class TimelineEntry
         ActionId = ActionId,
         Name = Name,
         Tags = Tags,
+        Target = Target,
         Note = Note,
         Source = Source,
     };

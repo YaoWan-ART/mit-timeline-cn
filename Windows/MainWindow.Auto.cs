@@ -365,12 +365,21 @@ public sealed partial class MainWindow
             _ => suggestion.TargetNote,
         };
 
+        var target = suggestion.Category switch
+        {
+            AutoRecommendationCategory.Party => MitigationTarget.Party,
+            AutoRecommendationCategory.Self => MitigationTarget.Self,
+            AutoRecommendationCategory.AllySupport => MitigationTarget.CoTank,
+            _ => MitigationTarget.None,
+        };
+
         return new TimelineEntry
         {
             TimeSeconds = suggestion.TimeSeconds,
             ActionId = suggestion.ActionId,
             Name = suggestion.SkillName,
             Tags = suggestion.Tags,
+            Target = target,
             Note = $"{suggestion.MechanicName}（{targetSuffix}）",
             Source = TimelineEntrySource.Auto,
         };

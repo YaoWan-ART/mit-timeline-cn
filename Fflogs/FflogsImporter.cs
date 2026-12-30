@@ -12,7 +12,8 @@ public static class FflogsImporter
         FflogsFight fight,
         FflogsPlayer player,
         IReadOnlyList<FflogsCastEvent> events,
-        IReadOnlyDictionary<uint, string> abilityNames)
+        IReadOnlyDictionary<uint, string> abilityNames,
+        IReadOnlySet<int>? tankActorIds = null)
     {
         var warnings = new List<string>();
         var warningSet = new HashSet<string>(StringComparer.Ordinal);
@@ -99,6 +100,7 @@ public static class FflogsImporter
                 ActionId = skill.ActionId,
                 Name = skill.Name,
                 Tags = skill.Tags,
+                Target = InferTarget(skill, ev.TargetId, player.ActorId, tankActorIds),
                 Note = matchedName is null ? string.Empty : $"FFLogs 原始技能 ID：{ev.AbilityGameId}",
                 Source = TimelineEntrySource.Import,
             });
@@ -142,5 +144,29 @@ public static class FflogsImporter
             if (warningSet.Add(message))
                 warnings.Add(message);
         }
+    }
+
+    private static MitigationTarget InferTarget(
+        MitigationSkill skill,
+        int targetActorId,
+        int referenceActorId,
+        IReadOnlySet<int>? tankActorIds)
+    {
+        if (skill.Tags.HasFlag(MitigationTag.PartyMitigation))
+            return MitigationTarget.Party;
+
+        if (referenceActorId > 0 && targetActorId == referenceActorId)
+            return MitigationTarget.Self;
+
+        if (targetActorId > 0 && tankActorIds is not null && tankActorIds.Contains(targetActorId))
+            return MitigationTarget.CoTank;
+
+        if (targetActorId > 0 && skill.CanUseOnAlly)
+            return MitigationTarget.Other;
+
+        if (skill.CanUseOnSelf && !skill.CanUseOnAlly)
+            return MitigationTarget.Self;
+
+        return MitigationTarget.None;
     }
 }

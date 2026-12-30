@@ -51,6 +51,27 @@ public sealed class PhaseAnchor
 
     public List<PhaseAnchorCandidate> Candidates { get; set; } = new();
 
+    /// <summary>可选的读条触发：命中该技能读条时对齐到读条开始参考时间。</summary>
+    public uint CastTriggerAbilityId { get; set; }
+
+    public string CastTriggerAbilityName { get; set; } = string.Empty;
+
+    public double CastTriggerStartTimeSeconds { get; set; }
+
+    public List<PhaseAnchorCandidate> CastCandidates { get; set; } = new();
+
+    /// <summary>可选的技能 ID 触发：命中该技能 ActionEffect 时对齐到参考时间。</summary>
+    public uint SkillIdTriggerAbilityId { get; set; }
+
+    public string SkillIdTriggerAbilityName { get; set; } = string.Empty;
+
+    public double SkillIdTriggerTimeSeconds { get; set; }
+
+    public List<PhaseAnchorCandidate> SkillIdCandidates { get; set; } = new();
+
+    public bool HasAnyTrigger =>
+        AnchorAbilityId != 0 || CastTriggerAbilityId != 0 || SkillIdTriggerAbilityId != 0;
+
     public PhaseAnchor Clone() => new()
     {
         Index = Index,
@@ -60,5 +81,13 @@ public sealed class PhaseAnchor
         AnchorAbilityName = AnchorAbilityName,
         AnchorTimeSeconds = AnchorTimeSeconds,
         Candidates = Candidates.Select(static c => c.Clone()).ToList(),
+        CastTriggerAbilityId = CastTriggerAbilityId,
+        CastTriggerAbilityName = CastTriggerAbilityName,
+        CastTriggerStartTimeSeconds = CastTriggerStartTimeSeconds,
+        CastCandidates = CastCandidates.Select(static c => c.Clone()).ToList(),
+        SkillIdTriggerAbilityId = SkillIdTriggerAbilityId,
+        SkillIdTriggerAbilityName = SkillIdTriggerAbilityName,
+        SkillIdTriggerTimeSeconds = SkillIdTriggerTimeSeconds,
+        SkillIdCandidates = SkillIdCandidates.Select(static c => c.Clone()).ToList(),
     };
 }

@@ -5,8 +5,11 @@ using System.Linq;
 namespace MitTimelineCN;
 
 /// <summary>
-/// 从 FFLogs 的 phaseTransitions 和 DamageTaken 提取每个阶段的伤害锚点：
-/// 默认取该阶段内第一个“玩家受伤”事件的技能 ID，同时保留该阶段所有伤害技能供手动改选。
+/// 从 FFLogs 的阶段切换点和伤害/敌方施放事件提取阶段锚点：
+/// - 首次伤害锚点：该阶段内第一个玩家受伤事件的技能 ID（运行时监听 ActionEffect）
+/// - 读条触发：该阶段内最早一次敌方读条（begincast），运行时监听 Boss 读条条
+/// - 技能 ID 触发：该阶段内最早一次敌方施放（cast），运行时监听 ActionEffect
+/// 读条/技能 ID 触发是附加触发，任何触发命中都能校准当前阶段。
 /// </summary>
 public static class FflogsPhaseAnchorExtractor
 {
@@ -14,7 +17,8 @@ public static class FflogsPhaseAnchorExtractor
         FflogsFight fight,
         IReadOnlyList<FflogsDamageEvent> events,
         IReadOnlySet<int> playerActorIds,
-        IReadOnlyDictionary<uint, string> abilityNames)
+        IReadOnlyDictionary<uint, string> abilityNames,
+        IReadOnlyList<FflogsCastEvent>? enemyCasts = null)
     {
         var result = new List<PhaseAnchor>();
         if (playerActorIds.Count == 0)
@@ -56,7 +60,27 @@ public static class FflogsPhaseAnchorExtractor
             damageEvents.Add(ev);
         }
 
-        var orderedEvents = damageEvents.OrderBy(static ev => ev.Timestamp).ToList();
+        var orderedDamageEvents = damageEvents.OrderBy(static ev => ev.Timestamp).ToList();
+        var enemyCastEvents = new List<FflogsCastEvent>();
+        if (enemyCasts is not null)
+        {
+            foreach (var ev in enemyCasts)
+            {
+                if (ev.AbilityGameId == 0)
+                    continue;
+                if (ev.SourceId > 0 && playerActorIds.Contains(ev.SourceId))
+                    continue;
+                if (!string.Equals(ev.Type, "begincast", StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(ev.Type, "cast", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                enemyCastEvents.Add(ev);
+            }
+
+            enemyCastEvents = enemyCastEvents.OrderBy(static ev => ev.Timestamp).ToList();
+        }
 
         for (var i = 0; i < starts.Count; i++)
         {
@@ -68,18 +92,17 @@ public static class FflogsPhaseAnchorExtractor
             var candidateOrder = new List<uint>();
             var candidateMap = new Dictionary<uint, PhaseAnchorCandidate>();
 
-            foreach (var ev in orderedEvents)
+            foreach (var ev in orderedDamageEvents)
             {
                 if (ev.Timestamp < startAbsolute || ev.Timestamp >= endAbsolute)
                     continue;
 
                 if (!candidateMap.TryGetValue(ev.AbilityGameId, out var candidate))
                 {
-                    abilityNames.TryGetValue(ev.AbilityGameId, out var name);
                     candidate = new PhaseAnchorCandidate
                     {
                         AbilityId = ev.AbilityGameId,
-                        AbilityName = string.IsNullOrWhiteSpace(name) ? $"Ability {ev.AbilityGameId}" : name,
+                        AbilityName = GetAbilityName(ev.AbilityGameId, abilityNames),
                         FirstTimeSeconds = Math.Round((ev.Timestamp - fight.StartTime) / 1000.0, 2),
                     };
                     candidateMap[ev.AbilityGameId] = candidate;
@@ -101,6 +124,10 @@ public static class FflogsPhaseAnchorExtractor
                 Name = $"P{i + 1}",
                 StartTimeSeconds = Math.Round(startRelative, 2),
                 Candidates = candidates,
+                CastCandidates = BuildCastCandidates(
+                    enemyCastEvents, startAbsolute, endAbsolute, fight.StartTime, "begincast", abilityNames),
+                SkillIdCandidates = BuildCastCandidates(
+                    enemyCastEvents, startAbsolute, endAbsolute, fight.StartTime, "cast", abilityNames),
             };
 
             if (candidates.Count > 0)
@@ -115,9 +142,81 @@ public static class FflogsPhaseAnchorExtractor
                 phase.AnchorTimeSeconds = phase.StartTimeSeconds;
             }
 
+            // 读条触发：如果最早的读条比首次伤害更早，则自动启用。
+            if (phase.CastCandidates.Count > 0
+                && (phase.AnchorAbilityId == 0
+                    || phase.CastCandidates[0].FirstTimeSeconds < phase.AnchorTimeSeconds - 0.05))
+            {
+                var cast = phase.CastCandidates[0];
+                phase.CastTriggerAbilityId = cast.AbilityId;
+                phase.CastTriggerAbilityName = cast.AbilityName;
+                phase.CastTriggerStartTimeSeconds = cast.FirstTimeSeconds;
+            }
+
+            // 技能 ID 触发：如果最早的敌方施放比首次伤害更早，并且不是同一个技能 ID，则自动启用
+            // （同一个 ID 优先使用首次伤害的命中时间，避免读条/施放完成时间与伤害时间的细微差异）。
+            if (phase.SkillIdCandidates.Count > 0
+                && phase.SkillIdCandidates[0].AbilityId != phase.AnchorAbilityId
+                && (phase.AnchorAbilityId == 0
+                    || phase.SkillIdCandidates[0].FirstTimeSeconds < phase.AnchorTimeSeconds - 0.05))
+            {
+                var skill = phase.SkillIdCandidates[0];
+                phase.SkillIdTriggerAbilityId = skill.AbilityId;
+                phase.SkillIdTriggerAbilityName = skill.AbilityName;
+                phase.SkillIdTriggerTimeSeconds = skill.FirstTimeSeconds;
+            }
+
             result.Add(phase);
         }
 
         return result;
+    }
+
+    private static List<PhaseAnchorCandidate> BuildCastCandidates(
+        IReadOnlyList<FflogsCastEvent> orderedEvents,
+        double startAbsolute,
+        double endAbsolute,
+        double fightStart,
+        string castType,
+        IReadOnlyDictionary<uint, string> abilityNames)
+    {
+        var order = new List<uint>();
+        var map = new Dictionary<uint, PhaseAnchorCandidate>();
+
+        foreach (var ev in orderedEvents)
+        {
+            if (ev.Timestamp < startAbsolute || ev.Timestamp >= endAbsolute)
+                continue;
+            if (!string.Equals(ev.Type, castType, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            if (!map.TryGetValue(ev.AbilityGameId, out var candidate))
+            {
+                candidate = new PhaseAnchorCandidate
+                {
+                    AbilityId = ev.AbilityGameId,
+                    AbilityName = GetAbilityName(ev.AbilityGameId, abilityNames),
+                    FirstTimeSeconds = Math.Round((ev.Timestamp - fightStart) / 1000.0, 2),
+                };
+                map[ev.AbilityGameId] = candidate;
+                order.Add(ev.AbilityGameId);
+            }
+
+            candidate.HitCount++;
+        }
+
+        return order
+            .Select(id => map[id])
+            .OrderBy(static candidate => candidate.FirstTimeSeconds)
+            .ToList();
+    }
+
+    private static string GetAbilityName(
+        uint abilityId,
+        IReadOnlyDictionary<uint, string> abilityNames)
+    {
+        return abilityNames.TryGetValue(abilityId, out var name) && !string.IsNullOrWhiteSpace(name)
+            ? name
+            : $"Ability {abilityId}";
     }
 }

@@ -88,7 +88,7 @@ public sealed class Plugin : IDalamudPlugin
         CombatTimer = new CombatTimer(Configuration, Condition, ClientState, DutyState, Log);
         PlanAutoSelector = new PlanAutoSelector(Configuration, Condition, ClientState, PlayerState, ChatGui, Log);
         Playback = new PlaybackService(Configuration, CombatTimer, Condition, ClientState, PlayerState, Log);
-        AnchorTracker = new PhaseAnchorTracker(Configuration, Playback, GameInterop, Log);
+        AnchorTracker = new PhaseAnchorTracker(Configuration, Playback, GameInterop, ObjectTable, Log);
         Highlighter = new AntsHighlighter(GameInterop, Playback, Log);
 
         MainWindow = new MainWindow(this);

@@ -14,6 +14,7 @@ public sealed partial class MainWindow
     private TimelineEntry? editingEntry;
     private float editEntryTime;
     private uint editEntryActionId;
+    private MitigationTarget editEntryTarget;
     private string editEntryNote = string.Empty;
 
     private TimelineEntry? pendingDeleteEntry;
@@ -21,6 +22,7 @@ public sealed partial class MainWindow
 
     private float manualTime;
     private uint manualActionId;
+    private MitigationTarget manualTarget;
     private string manualNote = string.Empty;
     private bool showManualEntryForm;
 
@@ -249,6 +251,7 @@ public sealed partial class MainWindow
             editingEntry = null;
             pendingDeleteEntry = null;
             manualActionId = 0;
+            manualTarget = MitigationTarget.None;
 
             if (removedAuto > 0)
                 SetStatus($"方案职业已更改，已清除 {removedAuto} 条自动推荐条目。");
@@ -350,19 +353,20 @@ public sealed partial class MainWindow
     {
         if (!ImGui.BeginTable(
                 $"##entries-{plan.Id}",
-                7,
+                8,
                 ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY | ImGuiTableFlags.SizingStretchProp,
                 new Vector2(0, Scaled(330))))
         {
             return;
         }
 
-        ImGui.TableSetupColumn("时间", ImGuiTableColumnFlags.WidthFixed, Scaled(65));
-        ImGui.TableSetupColumn("技能", ImGuiTableColumnFlags.WidthFixed, Scaled(185));
-        ImGui.TableSetupColumn("类型", ImGuiTableColumnFlags.WidthFixed, Scaled(145));
+        ImGui.TableSetupColumn("时间", ImGuiTableColumnFlags.WidthFixed, Scaled(60));
+        ImGui.TableSetupColumn("技能", ImGuiTableColumnFlags.WidthFixed, Scaled(170));
+        ImGui.TableSetupColumn("目标", ImGuiTableColumnFlags.WidthFixed, Scaled(55));
+        ImGui.TableSetupColumn("类型", ImGuiTableColumnFlags.WidthFixed, Scaled(120));
         ImGui.TableSetupColumn("备注", ImGuiTableColumnFlags.WidthStretch);
-        ImGui.TableSetupColumn("编辑", ImGuiTableColumnFlags.WidthFixed, Scaled(60));
-        ImGui.TableSetupColumn("删除", ImGuiTableColumnFlags.WidthFixed, Scaled(60));
+        ImGui.TableSetupColumn("编辑", ImGuiTableColumnFlags.WidthFixed, Scaled(55));
+        ImGui.TableSetupColumn("删除", ImGuiTableColumnFlags.WidthFixed, Scaled(55));
         ImGui.TableSetupColumn("##pad", ImGuiTableColumnFlags.WidthFixed, Scaled(18));
         ImGui.TableHeadersRow();
 
@@ -378,6 +382,11 @@ public sealed partial class MainWindow
             DrawSkillIcon(entry.ActionId, 24);
             ImGui.SameLine();
             ImGui.TextUnformatted(entry.Name);
+
+            ImGui.TableNextColumn();
+            ImGui.TextColored(
+                entry.Target == MitigationTarget.None ? MutedColor : new Vector4(0.75f, 0.85f, 1f, 1f),
+                entry.Target.ToChinese());
 
             ImGui.TableNextColumn();
             ImGui.TextWrapped(entry.Tags.ToChinese());
@@ -398,6 +407,7 @@ public sealed partial class MainWindow
                 editingEntry = entry;
                 editEntryTime = (float)entry.TimeSeconds;
                 editEntryActionId = entry.ActionId;
+                editEntryTarget = entry.Target;
                 editEntryNote = entry.Note;
                 pendingDeleteEntry = null;
                 errorMessage = string.Empty;
@@ -434,6 +444,9 @@ public sealed partial class MainWindow
         ImGui.SetNextItemWidth(Scaled(260));
         DrawSkillSelector("技能", "edit-skill", ref editEntryActionId, plan, selectorTime, planLevel, editingEntry);
         ImGui.SameLine();
+        ImGui.SetNextItemWidth(Scaled(95));
+        DrawTargetSelector("目标", "edit-target", ref editEntryTarget);
+        ImGui.SameLine();
 
         if (ImGui.Button("应用修改##edit-entry-apply"))
         {
@@ -453,6 +466,7 @@ public sealed partial class MainWindow
                 editingEntry.ActionId = skill.ActionId;
                 editingEntry.Name = skill.Name;
                 editingEntry.Tags = skill.Tags;
+                editingEntry.Target = editEntryTarget;
                 editingEntry.Note = editEntryNote;
                 if (string.IsNullOrEmpty(editingEntry.Source))
                     editingEntry.Source = TimelineEntrySource.Manual;
@@ -514,6 +528,9 @@ public sealed partial class MainWindow
             : Math.Max(0d, manualTime);
         ImGui.SetNextItemWidth(Scaled(260));
         DrawSkillSelector("技能", "manual-skill", ref manualActionId, plan, selectorTime, planLevel, null);
+        ImGui.SameLine();
+        ImGui.SetNextItemWidth(Scaled(95));
+        DrawTargetSelector("目标", "manual-target", ref manualTarget);
 
         ImGui.SetNextItemWidth(Scaled(520));
         ImGui.InputText("备注##manual-entry-note", ref manualNote, 256);
@@ -539,6 +556,7 @@ public sealed partial class MainWindow
                     ActionId = skill.ActionId,
                     Name = skill.Name,
                     Tags = skill.Tags,
+                    Target = manualTarget,
                     Note = manualNote.Trim(),
                     Source = TimelineEntrySource.Manual,
                 });
@@ -555,6 +573,7 @@ public sealed partial class MainWindow
         {
             manualTime = 0f;
             manualActionId = 0;
+            manualTarget = MitigationTarget.None;
             manualNote = string.Empty;
         }
 
@@ -593,6 +612,34 @@ public sealed partial class MainWindow
                     available ? ImGuiSelectableFlags.None : ImGuiSelectableFlags.Disabled))
             {
                 actionId = skill.ActionId;
+                ImGui.CloseCurrentPopup();
+                break;
+            }
+        }
+
+        ImGui.EndCombo();
+    }
+
+    private static readonly MitigationTarget[] EntryTargetOptions =
+    {
+        MitigationTarget.None,
+        MitigationTarget.Self,
+        MitigationTarget.CoTank,
+        MitigationTarget.Party,
+        MitigationTarget.Other,
+    };
+
+    private static void DrawTargetSelector(string label, string id, ref MitigationTarget target)
+    {
+        if (!ImGui.BeginCombo($"{label}##{id}", target.ToChinese()))
+            return;
+
+        foreach (var option in EntryTargetOptions)
+        {
+            var selected = option == target;
+            if (ImGui.Selectable($"{option.ToChinese()}##{id}-{option}", selected))
+            {
+                target = option;
                 ImGui.CloseCurrentPopup();
                 break;
             }
@@ -708,8 +755,10 @@ public sealed partial class MainWindow
 
         manualTime = 0f;
         manualActionId = 0;
+        manualTarget = MitigationTarget.None;
         manualNote = string.Empty;
         showManualEntryForm = false;
+        editEntryTarget = MitigationTarget.None;
 
         manualMechanicTime = 0f;
         manualMechanicName = string.Empty;
@@ -724,5 +773,6 @@ public sealed partial class MainWindow
         autoRecommendation = null;
         autoRecommendationPlanId = string.Empty;
         showAutoUncovered = false;
+        selectedAnchorPhaseIndex = 0;
     }
 }

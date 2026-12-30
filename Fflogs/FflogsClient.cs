@@ -307,6 +307,82 @@ public sealed class FflogsClient
         return result;
     }
 
+    /// <summary>拉取敌方施放/读条事件（Casts, hostilityType: Enemies），用于阶段锚点的读条/技能ID触发。</summary>
+    public async Task<List<FflogsCastEvent>> GetEnemyCastsAsync(
+        string code,
+        FflogsFight fight,
+        CancellationToken ct = default)
+    {
+        const string query = """
+            query EnemyCasts($code: String!, $fight: Int!, $start: Float, $end: Float) {
+              reportData {
+                report(code: $code) {
+                  events(
+                    fightIDs: [$fight],
+                    startTime: $start,
+                    endTime: $end,
+                    dataType: Casts,
+                    hostilityType: Enemies,
+                    limit: 10000
+                  ) {
+                    data
+                    nextPageTimestamp
+                  }
+                }
+              }
+            }
+            """;
+
+        var result = new List<FflogsCastEvent>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        double? nextStart = fight.StartTime;
+
+        for (var page = 0; page < 100 && nextStart is not null; page++)
+        {
+            var data = await PostGraphqlAsync(query, new Dictionary<string, object?>
+            {
+                ["code"] = code,
+                ["fight"] = fight.Id,
+                ["start"] = nextStart.Value,
+                ["end"] = fight.EndTime,
+            }, ct).ConfigureAwait(false);
+
+            var report = GetReportElement(data);
+            if (report is null || !report.Value.TryGetProperty("events", out var events))
+                break;
+
+            var pages = events.ValueKind == JsonValueKind.Array
+                ? events.EnumerateArray().ToList()
+                : new List<JsonElement> { events };
+
+            double? nextPageTimestamp = null;
+            foreach (var pageElement in pages)
+            {
+                if (pageElement.ValueKind == JsonValueKind.String)
+                {
+                    using var pageDocument = JsonDocument.Parse(pageElement.GetString() ?? "null");
+                    ParseEventsPage(pageDocument.RootElement.Clone(), result, seen);
+                    continue;
+                }
+
+                if (pageElement.ValueKind != JsonValueKind.Object)
+                    continue;
+
+                ParseEventsPage(pageElement, result, seen);
+                var pageNext = GetDouble(pageElement, "nextPageTimestamp");
+                if (pageNext is > 0)
+                    nextPageTimestamp = pageNext;
+            }
+
+            if (nextPageTimestamp is null || nextPageTimestamp.Value <= nextStart.Value)
+                break;
+
+            nextStart = nextPageTimestamp;
+        }
+
+        return result;
+    }
+
     public async Task<List<FflogsDamageEvent>> GetDamageTakenAsync(
         string code,
         FflogsFight fight,
