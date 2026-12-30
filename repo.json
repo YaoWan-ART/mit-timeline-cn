@@ -4,7 +4,7 @@
     "Name": "药丸减伤",
     "InternalName": "MitTimelineCN",
     "Punchline": "导入 FFLogs 减伤时间轴，在游戏内用原生蚂蚁线高亮对应技能。",
-    "Description": "导入国服 FFLogs 战斗报告，提取参考玩家的减伤施放时间轴与团伤/死刑机制点；支持按副本和职业自动切换方案，进本后到点用游戏原生高亮提醒对应技能。仅支持四坦减伤，不自动施放任何技能。",
+    "Description": "导入国服 FFLogs 战斗报告，提取参考玩家的减伤施放时间轴与团伤/死刑机制点；支持按副本和职业自动切换方案，进本后到点用游戏原生高亮提醒对应技能；支持本地自动推荐减伤（冷却/等级/目标感知）。仅支持四坦减伤，不自动施放任何技能。",
     "Tags": [
       "fflogs",
       "timeline",
@@ -15,7 +15,12 @@
     "ApplicableVersion": "any",
     "DalamudApiLevel": 15,
     "RepoUrl": "https://github.com/YaoWan-ART/mit-timeline-cn",
+    "DownloadLinkInstall": "https://github.com/YaoWan-ART/mit-timeline-cn/releases/latest/download/latest.zip",
+    "DownloadLinkUpdate": "https://github.com/YaoWan-ART/mit-timeline-cn/releases/latest/download/latest.zip",
     "DownloadLink": "https://github.com/YaoWan-ART/mit-timeline-cn/releases/latest/download/latest.zip",
-    "AssemblyVersion": "0.2.0.0"
+    "AssemblyVersion": "0.2.0.0",
+    "IsHide": false,
+    "IsTestingExclusive": false,
+    "LastUpdate": "1798624613"
   }
 ]
