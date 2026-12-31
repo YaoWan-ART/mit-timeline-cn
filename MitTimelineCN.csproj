@@ -1,6 +1,6 @@
 <Project Sdk="Dalamud.CN.NET.Sdk/15.0.0">
   <PropertyGroup>
-    <Version>0.3.2.0</Version>
+    <Version>0.3.3.0</Version>
     <Author>YaoWan</Author>
     <Name>药丸减伤</Name>
     <Punchline>导入 FFLogs 减伤时间轴，在游戏内用原生蚂蚁线高亮对应技能。</Punchline>
