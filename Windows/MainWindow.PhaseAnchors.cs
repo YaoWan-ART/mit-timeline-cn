@@ -12,7 +12,7 @@ public sealed partial class MainWindow
     {
         ImGui.TextColored(OkColor, "阶段校准");
         WrappedColored(
-            "从 P2 开始，每阶段选一种触发方式。命中时，播放位置将对齐该阶段的参考时间。",
+            "从 P2 开始，每阶段可以单独开关，并选一种触发方式。命中时，播放位置将对齐该阶段的参考时间；很短的小 P 可以关掉。阶段下方的灰字是参考日志里的 Boss 名。",
             MutedColor);
 
         var syncEnabled = plan.PhaseAnchorSyncEnabled;
@@ -59,7 +59,7 @@ public sealed partial class MainWindow
         if (plan.PhaseAnchors.Count == 0)
         {
             WrappedColored(
-                "还没有阶段数据。导入或刷新 FFLogs 方案时会自动读取阶段起点，并生成伤害/读条/技能ID/Boss可选中候选。",
+                "还没有阶段数据。导入或刷新 FFLogs 方案时会自动读取阶段起点，并生成伤害/读条/技能ID候选和 Boss 名。",
                 WarningColor);
             return;
         }
@@ -76,15 +76,16 @@ public sealed partial class MainWindow
 
         if (ImGui.BeginTable(
                 $"##phase-anchors-{plan.Id}",
-                6,
+                7,
                 ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY | ImGuiTableFlags.SizingStretchProp,
                 new Vector2(0, ListHeight())))
         {
-            ImGui.TableSetupColumn("阶段", ImGuiTableColumnFlags.WidthFixed, Scaled(70));
-            ImGui.TableSetupColumn("阶段起点", ImGuiTableColumnFlags.WidthFixed, Scaled(75));
+            ImGui.TableSetupColumn("启用", ImGuiTableColumnFlags.WidthFixed, Scaled(42));
+            ImGui.TableSetupColumn("阶段 / Boss", ImGuiTableColumnFlags.WidthFixed, Scaled(150));
+            ImGui.TableSetupColumn("阶段起点", ImGuiTableColumnFlags.WidthFixed, Scaled(70));
             ImGui.TableSetupColumn("校准锚点（同时只启用一种）", ImGuiTableColumnFlags.WidthStretch);
-            ImGui.TableSetupColumn("参考时间", ImGuiTableColumnFlags.WidthFixed, Scaled(75));
-            ImGui.TableSetupColumn("操作", ImGuiTableColumnFlags.WidthFixed, Scaled(65));
+            ImGui.TableSetupColumn("参考时间", ImGuiTableColumnFlags.WidthFixed, Scaled(72));
+            ImGui.TableSetupColumn("操作", ImGuiTableColumnFlags.WidthFixed, Scaled(55));
             ImGui.TableSetupColumn("##pad", ImGuiTableColumnFlags.WidthFixed, Scaled(18));
             ImGui.TableSetupScrollFreeze(0, 1);
             ImGui.TableHeadersRow();
@@ -94,7 +95,35 @@ public sealed partial class MainWindow
                 ImGui.TableNextRow();
 
                 ImGui.TableNextColumn();
+                if (phase.Index == 0)
+                {
+                    ImGui.BeginDisabled();
+                    var ignored = false;
+                    ImGui.Checkbox($"##phase-enabled-{plan.Id}-{phase.Index}", ref ignored);
+                    ImGui.EndDisabled();
+                    if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                        ImGui.SetTooltip("P1 从战斗开始计时，不参与自动校准。");
+                }
+                else
+                {
+                    var enabled = phase.Enabled;
+                    if (ImGui.Checkbox($"##phase-enabled-{plan.Id}-{phase.Index}", ref enabled))
+                    {
+                        phase.Enabled = enabled;
+                        Config.Save();
+                        SetStatus($"{GetPhaseLabel(phase)} 已{(enabled ? "启用" : "关闭")}自动校准。");
+                    }
+
+                    if (ImGui.IsItemHovered())
+                        ImGui.SetTooltip("关闭后该阶段不参与自动校准，也不会被 /mits p 手动对齐；时间轴仍正常播放。");
+                }
+
+                ImGui.TableNextColumn();
                 ImGui.TextUnformatted(phase.Index == 0 ? "P1（基准）" : phase.Name);
+                if (!string.IsNullOrWhiteSpace(phase.BossName))
+                    CellWrappedColored(phase.BossName, MutedColor);
+                else
+                    ImGui.TextColored(MutedColor, "Boss 名未知");
 
                 ImGui.TableNextColumn();
                 ImGui.TextUnformatted(PlaybackService.FormatTime(phase.StartTimeSeconds));
@@ -111,8 +140,8 @@ public sealed partial class MainWindow
 
                 if (ImGui.IsItemHovered())
                     ImGui.SetTooltip(
-                        "同一阶段只能启用一种校准方式。切换方式后，原来的首次伤害/读条/技能ID/Boss可选中不会同时生效。\n" +
-                        "读条模式监视 Boss 读条条；技能ID/伤害模式监听技能结算；Boss可选中模式监视所选目标从不 true 变为 true，参考时间取该目标在该阶段最早事件时间。");
+                        "同一阶段只能启用一种校准方式。切换方式后，原来的首次伤害/读条/技能ID不会同时生效。\n" +
+                        "读条模式监视 Boss 读条条；技能ID/伤害模式监听技能结算；关闭上方开关后整段跳过。");
 
                 ImGui.TableNextColumn();
                 ImGui.TextUnformatted(PlaybackService.FormatTime(GetAnchorReferenceTime(phase)));
@@ -122,7 +151,7 @@ public sealed partial class MainWindow
                 {
                     SetPhaseAnchorToAuto(phase);
                     Config.Save();
-                    SetStatus($"{phase.Name} 已恢复为首次伤害锚点 {phase.AnchorAbilityName}。");
+                    SetStatus($"{GetPhaseLabel(phase)} 已恢复为首次伤害锚点 {phase.AnchorAbilityName}。");
                 }
 
                 CollectPhaseAnchorWarnings(plan, phase, warnings);
@@ -208,31 +237,6 @@ public sealed partial class MainWindow
             }
         }
 
-        ImGui.Separator();
-        ImGui.TextColored(MutedColor, "Boss可选中");
-        if (phase.TargetableCandidates.Count == 0)
-        {
-            ImGui.TextColored(MutedColor, "  本阶段无可用目标（FFLogs 未返回 NPC 名称，或该阶段没有敌方事件）");
-        }
-        else
-        {
-            for (var i = 0; i < phase.TargetableCandidates.Count; i++)
-            {
-                var candidate = phase.TargetableCandidates[i];
-                var label =
-                    $"{PlaybackService.FormatTime(candidate.ReferenceTimeSeconds)}  {candidate.TargetName}  (actor {candidate.SourceActorId}, {candidate.HitCount} 个事件)##phase-anchor-targetable-{plan.Id}-{phase.Index}-{i}";
-                var selected = phase.Mode == PhaseAnchorMode.BossTargetable
-                    && string.Equals(phase.TargetableTargetName, candidate.TargetName, StringComparison.Ordinal);
-                if (ImGui.Selectable(label, selected))
-                {
-                    phase.Mode = PhaseAnchorMode.BossTargetable;
-                    phase.TargetableTargetName = candidate.TargetName;
-                    phase.TargetableReferenceTimeSeconds = candidate.ReferenceTimeSeconds;
-                    SaveAnchorSelection(phase, "Boss可选中", candidate.TargetName, candidate.ReferenceTimeSeconds);
-                    return;
-                }
-            }
-        }
     }
 
     private void SaveAnchorSelection(
@@ -243,7 +247,7 @@ public sealed partial class MainWindow
     {
         Config.Save();
         SetStatus(
-            $"{phase.Name} 已切换为{modeLabel}锚点：{selectionName}（{PlaybackService.FormatTime(referenceTimeSeconds)}）。");
+            $"{GetPhaseLabel(phase)} 已切换为{modeLabel}锚点：{selectionName}（{PlaybackService.FormatTime(referenceTimeSeconds)}）。");
         ImGui.CloseCurrentPopup();
     }
 
@@ -252,28 +256,12 @@ public sealed partial class MainWindow
         PhaseAnchor phase,
         List<string> warnings)
     {
-        if (phase.Index <= 0)
+        if (phase.Index <= 0 || !phase.Enabled)
             return;
 
         if (!phase.HasAnyTrigger)
         {
-            warnings.Add($"{phase.Name} 当前校准方式没有可用锚点，进入该阶段后不会自动校准。");
-            return;
-        }
-
-        if (phase.Mode == PhaseAnchorMode.BossTargetable)
-        {
-            var priorTargetHits = plan.PhaseAnchors
-                .Where(prior => prior.Index < phase.Index)
-                .SelectMany(prior => prior.TargetableCandidates)
-                .Where(candidate => string.Equals(candidate.TargetName, phase.TargetableTargetName, StringComparison.Ordinal))
-                .Sum(candidate => candidate.HitCount);
-            if (priorTargetHits > 0)
-            {
-                warnings.Add(
-                    $"{phase.Name} 的 Boss可选中目标“{phase.TargetableTargetName}”也在更早阶段出现过，可能会提前触发；建议换成本阶段独有的目标。");
-            }
-
+            warnings.Add($"{GetPhaseLabel(phase)} 当前校准方式没有可用锚点，进入该阶段后不会自动校准。");
             return;
         }
 
@@ -305,7 +293,7 @@ public sealed partial class MainWindow
         if (priorHits > 0)
         {
             warnings.Add(
-                $"{phase.Name} 当前校准方式的技能 ID 在更早阶段出现过 {priorHits} 次，可能会提前触发；建议换成本阶段独有的锚点。");
+                $"{GetPhaseLabel(phase)} 当前校准方式的技能 ID 在更早阶段出现过 {priorHits} 次，可能会提前触发；建议换成本阶段独有的锚点。");
         }
     }
 
@@ -325,13 +313,6 @@ public sealed partial class MainWindow
                 : $"技能ID · {phase.SkillIdTriggerAbilityName} @ {PlaybackService.FormatTime(phase.SkillIdTriggerTimeSeconds)}";
         }
 
-        if (phase.Mode == PhaseAnchorMode.BossTargetable)
-        {
-            return string.IsNullOrWhiteSpace(phase.TargetableTargetName)
-                ? "Boss可选中 · 未选择"
-                : $"Boss可选中 · {phase.TargetableTargetName} @ {PlaybackService.FormatTime(phase.TargetableReferenceTimeSeconds)}";
-        }
-
         if (phase.AnchorAbilityId == 0)
             return "首次伤害 · 未选择";
 
@@ -345,9 +326,25 @@ public sealed partial class MainWindow
         {
             PhaseAnchorMode.Cast => phase.CastTriggerStartTimeSeconds,
             PhaseAnchorMode.SkillId => phase.SkillIdTriggerTimeSeconds,
-            PhaseAnchorMode.BossTargetable => phase.TargetableReferenceTimeSeconds,
             _ => phase.AnchorTimeSeconds,
         };
+    }
+
+    private static string GetPhaseLabel(PhaseAnchor phase)
+    {
+        return string.IsNullOrWhiteSpace(phase.BossName)
+            ? phase.Name
+            : $"{phase.Name}（{phase.BossName}）";
+    }
+
+    private static void CellWrappedColored(string text, Vector4 color)
+    {
+        var width = Math.Max(Scaled(20), ImGui.GetColumnWidth() - ImGui.GetStyle().CellPadding.X * 2);
+        ImGui.PushStyleColor(ImGuiCol.Text, color);
+        ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + width);
+        ImGui.TextWrapped(text);
+        ImGui.PopTextWrapPos();
+        ImGui.PopStyleColor();
     }
 
     private static void SetPhaseAnchorToAuto(PhaseAnchor phase)

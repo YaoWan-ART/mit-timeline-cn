@@ -9,7 +9,7 @@ namespace MitTimelineCN;
 /// - 首次伤害锚点：该阶段内第一个玩家受伤事件的技能 ID（运行时监听 ActionEffect）
 /// - 读条触发：该阶段内最早一次敌方读条（begincast），运行时监听 Boss 读条条
 /// - 技能 ID 触发：该阶段内最早一次敌方施放（cast），运行时监听 ActionEffect
-/// 读条/技能 ID 触发是附加触发，任何触发命中都能校准当前阶段。
+/// 同时从敌方 actor 事件里提取阶段主目标名，用于 UI 显示 Boss 名。
 /// </summary>
 public static class FflogsPhaseAnchorExtractor
 {
@@ -167,12 +167,7 @@ public static class FflogsPhaseAnchorExtractor
                 phase.SkillIdTriggerTimeSeconds = skill.FirstTimeSeconds;
             }
 
-            if (phase.TargetableCandidates.Count > 0)
-            {
-                var target = phase.TargetableCandidates[0];
-                phase.TargetableTargetName = target.TargetName;
-                phase.TargetableReferenceTimeSeconds = target.ReferenceTimeSeconds;
-            }
+            phase.BossName = PhaseAnchor.PickBossName(phase.TargetableCandidates);
 
             phase.Mode = candidates.Count > 0
                 ? PhaseAnchorMode.Damage
@@ -180,9 +175,7 @@ public static class FflogsPhaseAnchorExtractor
                     ? PhaseAnchorMode.Cast
                     : phase.SkillIdCandidates.Count > 0
                         ? PhaseAnchorMode.SkillId
-                        : phase.TargetableCandidates.Count > 0
-                            ? PhaseAnchorMode.BossTargetable
-                            : PhaseAnchorMode.Damage;
+                        : PhaseAnchorMode.Damage;
 
             result.Add(phase);
         }
@@ -240,8 +233,7 @@ public static class FflogsPhaseAnchorExtractor
         if (actorNames is null || actorNames.Count == 0)
             return new List<PhaseTargetableCandidate>();
 
-        // 按名称合并：运行时按对象名匹配，同名 actor 在游戏里无法区分；
-        // 合并后参考时间取同名目标在本阶段最早的事件。
+        // 按名称合并，供 Boss 名展示使用；同名 actor 取最早事件和累计事件数。
         var map = new Dictionary<string, PhaseTargetableCandidate>(StringComparer.Ordinal);
 
         void AddCandidate(int sourceId, double timestamp)
@@ -282,8 +274,6 @@ public static class FflogsPhaseAnchorExtractor
                 AddCandidate(ev.SourceId, ev.Timestamp);
         }
 
-        // 默认目标取本阶段最早开始行动的敌方 actor，通常就是阶段开始时的主目标；
-        // 其余候选按出现时间排序，方便手动改选。
         return map.Values
             .OrderBy(static candidate => candidate.ReferenceTimeSeconds)
             .ThenByDescending(static candidate => candidate.HitCount)

@@ -232,7 +232,7 @@ public sealed class FflogsClient
         return names;
     }
 
-    /// <summary>拉取报告里的 NPC actor 名称，用于“Boss 可选中”锚点的目标选择。</summary>
+    /// <summary>拉取报告里的 NPC actor 名称，用于识别每个阶段的主目标 Boss 名。</summary>
     public async Task<Dictionary<int, string>> GetActorNamesAsync(string code, CancellationToken ct = default)
     {
         const string query = """

@@ -439,7 +439,7 @@ public sealed partial class MainWindow
                 }
                 catch (Exception ex)
                 {
-                    result.Warnings.Add("NPC 名称拉取失败，Boss可选中校准候选不可用：" + ex.Message);
+                    result.Warnings.Add("NPC 名称拉取失败，阶段 Boss 名称不可用：" + ex.Message);
                 }
 
                 result.Plan.PhaseAnchors = FflogsPhaseAnchorExtractor.Build(

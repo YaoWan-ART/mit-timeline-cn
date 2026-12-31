@@ -19,8 +19,7 @@ namespace MitTimelineCN;
 /// - 首次伤害/伤害（ActionEffect 技能 ID）
 /// - 读条（Boss 读条条）
 /// - 技能 ID（ActionEffect 技能 ID）
-/// - Boss 可选中（目标可选中状态从不 true 变 true）
-/// 任一阶段同时只生效选中的那一种。
+/// 任一阶段同时只生效选中的那一种；关闭的阶段会被跳过。
 /// </summary>
 public sealed unsafe class PhaseAnchorTracker : IDisposable
 {
@@ -40,10 +39,6 @@ public sealed unsafe class PhaseAnchorTracker : IDisposable
     private bool watchingEnabled;
     private string lastTriggeredLabel = string.Empty;
     private string statusText = "阶段锚点：未播放";
-
-    private string targetableWatchName = string.Empty;
-    private bool targetableWasTargetable;
-    private bool targetableWatchInitialized;
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate void ActionEffectReceiveDelegate(
@@ -103,18 +98,12 @@ public sealed unsafe class PhaseAnchorTracker : IDisposable
         {
             SetWatching(false);
             DrainQueue();
-            ResetTargetableWatchState();
             statusText = "阶段锚点：自动校准已关闭（/mits p 可手动对齐）";
             return;
         }
 
         SetWatching(true);
-
-        if (ProcessTargetableTrigger())
-        {
-            UpdateStatus(plan);
-            return;
-        }
+        SkipDisabledAnchors();
 
         if (ProcessCastTriggers())
         {
@@ -143,11 +132,12 @@ public sealed unsafe class PhaseAnchorTracker : IDisposable
         }
 
         EnsureAnchorState(plan);
+        SkipDisabledAnchors();
         if (nextAnchorIndex >= validAnchors.Count)
         {
             message = validAnchors.Count == 0
                 ? "当前方案没有可用的阶段锚点（P2 起才会自动校准）。"
-                : "已经没有后续阶段锚点。";
+                : "当前方案没有启用的后续阶段锚点。";
             return false;
         }
 
@@ -159,7 +149,7 @@ public sealed unsafe class PhaseAnchorTracker : IDisposable
             return false;
         }
 
-        message = $"已手动对齐 {anchor.Name}（{GetModeLabel(anchor.Mode)}：{GetPrimaryAnchorName(anchor)}，参考 {PlaybackService.FormatTime(referenceTime)}）。";
+        message = $"已手动对齐 {GetPhaseDisplayName(anchor)}（{GetModeLabel(anchor.Mode)}：{GetPrimaryAnchorName(anchor)}，参考 {PlaybackService.FormatTime(referenceTime)}）。";
         UpdateStatus(plan);
         return true;
     }
@@ -185,7 +175,26 @@ public sealed unsafe class PhaseAnchorTracker : IDisposable
         suppressedCastAbilityIds.Clear();
         watchingEnabled = false;
         watchedAbilityIds = Array.Empty<uint>();
-        ResetTargetableWatchState();
+        SkipDisabledAnchors();
+    }
+
+    private bool SkipDisabledAnchors()
+    {
+        var skipped = false;
+        while (nextAnchorIndex < validAnchors.Count && !validAnchors[nextAnchorIndex].Enabled)
+        {
+            nextAnchorIndex++;
+            skipped = true;
+        }
+
+        if (!skipped)
+            return false;
+
+        receivedAbilityIds.Clear();
+        suppressedCastAbilityIds.Clear();
+        if (watchingEnabled)
+            UpdateWatchedIds();
+        return true;
     }
 
     private void SetWatching(bool enabled)
@@ -218,57 +227,6 @@ public sealed unsafe class PhaseAnchorTracker : IDisposable
                 watchedAbilityIds = Array.Empty<uint>();
                 break;
         }
-    }
-
-    private bool ProcessTargetableTrigger()
-    {
-        if (nextAnchorIndex >= validAnchors.Count)
-            return false;
-
-        var anchor = validAnchors[nextAnchorIndex];
-        if (anchor.Mode != PhaseAnchorMode.BossTargetable
-            || string.IsNullOrWhiteSpace(anchor.TargetableTargetName))
-        {
-            return false;
-        }
-
-        var targetName = anchor.TargetableTargetName;
-        var currentlyTargetable = IsTargetable(targetName);
-
-        if (!targetableWatchInitialized
-            || !string.Equals(targetableWatchName, targetName, StringComparison.Ordinal))
-        {
-            targetableWatchName = targetName;
-            targetableWasTargetable = currentlyTargetable;
-            targetableWatchInitialized = true;
-            return false;
-        }
-
-        var becameTargetable = currentlyTargetable && !targetableWasTargetable;
-        targetableWasTargetable = currentlyTargetable;
-
-        if (!becameTargetable)
-            return false;
-
-        if (!ApplyAnchor(anchor, anchor.TargetableReferenceTimeSeconds, "Boss可选中", targetName))
-            return false;
-
-        ResetTargetableWatchState();
-        return true;
-    }
-
-    private bool IsTargetable(string targetName)
-    {
-        foreach (var gameObject in objectTable)
-        {
-            if (!gameObject.IsTargetable)
-                continue;
-
-            if (string.Equals(gameObject.Name.ToString().Trim(), targetName.Trim(), StringComparison.Ordinal))
-                return true;
-        }
-
-        return false;
     }
 
     private bool ProcessCastTriggers()
@@ -366,7 +324,7 @@ public sealed unsafe class PhaseAnchorTracker : IDisposable
         nextAnchorIndex++;
         lastTriggeredLabel = $"{anchor.Name}（{triggerType}）";
         receivedAbilityIds.Clear();
-        ResetTargetableWatchState();
+        SkipDisabledAnchors();
         UpdateWatchedIds();
 
         log.Information(
@@ -387,22 +345,13 @@ public sealed unsafe class PhaseAnchorTracker : IDisposable
         if (nextAnchorIndex < validAnchors.Count)
         {
             var next = validAnchors[nextAnchorIndex];
-            statusText = next.Mode == PhaseAnchorMode.BossTargetable
-                ? $"阶段锚点：等待 {next.Name}（Boss可选中：{next.TargetableTargetName}）"
-                : $"阶段锚点：等待 {next.Name}（{GetModeLabel(next.Mode)}）";
+            statusText = $"阶段锚点：等待 {GetPhaseDisplayName(next)}（{GetModeLabel(next.Mode)}）";
             return;
         }
 
         statusText = string.IsNullOrEmpty(lastTriggeredLabel)
-            ? "阶段锚点：已全部校准"
-            : $"阶段锚点：已全部校准（最后 {lastTriggeredLabel}）";
-    }
-
-    private void ResetTargetableWatchState()
-    {
-        targetableWatchName = string.Empty;
-        targetableWasTargetable = false;
-        targetableWatchInitialized = false;
+            ? "阶段锚点：当前方案没有启用的后续锚点"
+            : $"阶段锚点：没有更多启用的锚点（最后 {lastTriggeredLabel}）";
     }
 
     private void ClearRuntimeState()
@@ -419,7 +368,6 @@ public sealed unsafe class PhaseAnchorTracker : IDisposable
         suppressedCastAbilityIds.Clear();
         watchingEnabled = false;
         watchedAbilityIds = Array.Empty<uint>();
-        ResetTargetableWatchState();
         statusText = "阶段锚点：未播放";
     }
 
@@ -484,10 +432,6 @@ public sealed unsafe class PhaseAnchorTracker : IDisposable
                 .Append(anchor.SkillIdTriggerAbilityId)
                 .Append(':')
                 .Append(anchor.SkillIdTriggerTimeSeconds.ToString("0.00", CultureInfo.InvariantCulture))
-                .Append(':')
-                .Append(anchor.TargetableTargetName)
-                .Append(':')
-                .Append(anchor.TargetableReferenceTimeSeconds.ToString("0.00", CultureInfo.InvariantCulture))
                 .Append('|');
         }
 
@@ -525,10 +469,8 @@ public sealed unsafe class PhaseAnchorTracker : IDisposable
     {
         return anchor.Mode switch
         {
-            PhaseAnchorMode.Damage => anchor.AnchorTimeSeconds,
             PhaseAnchorMode.Cast => anchor.CastTriggerStartTimeSeconds,
             PhaseAnchorMode.SkillId => anchor.SkillIdTriggerTimeSeconds,
-            PhaseAnchorMode.BossTargetable => anchor.TargetableReferenceTimeSeconds,
             _ => anchor.AnchorTimeSeconds,
         };
     }
@@ -539,7 +481,6 @@ public sealed unsafe class PhaseAnchorTracker : IDisposable
         {
             PhaseAnchorMode.Cast => "读条",
             PhaseAnchorMode.SkillId => "技能ID",
-            PhaseAnchorMode.BossTargetable => "Boss可选中",
             _ => "首次伤害",
         };
     }
@@ -550,8 +491,14 @@ public sealed unsafe class PhaseAnchorTracker : IDisposable
         {
             PhaseAnchorMode.Cast => anchor.CastTriggerAbilityName,
             PhaseAnchorMode.SkillId => anchor.SkillIdTriggerAbilityName,
-            PhaseAnchorMode.BossTargetable => anchor.TargetableTargetName,
             _ => anchor.AnchorAbilityName,
         };
+    }
+
+    private static string GetPhaseDisplayName(PhaseAnchor anchor)
+    {
+        return string.IsNullOrWhiteSpace(anchor.BossName)
+            ? anchor.Name
+            : $"{anchor.Name}（{anchor.BossName}）";
     }
 }

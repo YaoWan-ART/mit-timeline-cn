@@ -441,7 +441,7 @@ public sealed partial class MainWindow
             catch (Exception ex)
             {
                 warning = (warning.Length > 0 ? warning + "\n" : string.Empty)
-                    + "NPC 名称拉取失败，Boss可选中校准候选不可用：" + ex.Message;
+                    + "NPC 名称拉取失败，阶段 Boss 名称不可用：" + ex.Message;
                 Plugin.Log.Warning(ex, "刷新阶段锚点时拉取 NPC 名称失败。");
             }
 
@@ -485,6 +485,20 @@ public sealed partial class MainWindow
             if (refresh.CoTankJobId != 0)
                 plan.CoTankJobId = refresh.CoTankJobId;
             MitigationTargetExtensions.NormalizeLegacyTargets(plan);
+
+            // 刷新阶段数据时保留每段开关；若本次没拿到 Boss 名，也保留旧名称。
+            var previousPhases = plan.PhaseAnchors
+                .GroupBy(static phase => phase.Index)
+                .ToDictionary(static group => group.Key, static group => group.First());
+            foreach (var anchor in phaseAnchors)
+            {
+                if (!previousPhases.TryGetValue(anchor.Index, out var previous))
+                    continue;
+
+                anchor.Enabled = previous.Enabled;
+                if (string.IsNullOrWhiteSpace(anchor.BossName))
+                    anchor.BossName = previous.BossName;
+            }
 
             var manual = plan.Mechanics
                 .Where(static m => m.Source == MechanicMarkerSource.Manual)

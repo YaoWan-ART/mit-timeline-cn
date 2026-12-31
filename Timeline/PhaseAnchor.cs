@@ -9,10 +9,9 @@ public enum PhaseAnchorMode
     Damage = 0,
     Cast = 1,
     SkillId = 2,
-    BossTargetable = 3,
 }
 
-/// <summary>可作为“Boss 可选中”校准的目标（来自参考日志的敌方 actor 名称）。</summary>
+/// <summary>阶段里出现过的敌方 actor（旧版用于“Boss可选中”，现在只用来抽取 Boss 名）。</summary>
 [Serializable]
 public sealed class PhaseTargetableCandidate
 {
@@ -68,6 +67,12 @@ public sealed class PhaseAnchor
 
     public string Name { get; set; } = string.Empty;
 
+    /// <summary>参考日志里该阶段的主要敌方目标名称，用于在阶段列表里显示 Boss 名。</summary>
+    public string BossName { get; set; } = string.Empty;
+
+    /// <summary>是否参与自动校准（P1 始终不使用锚点）。</summary>
+    public bool Enabled { get; set; } = true;
+
     /// <summary>阶段参考起点（相对战斗开始，秒）。</summary>
     public double StartTimeSeconds { get; set; }
 
@@ -101,11 +106,7 @@ public sealed class PhaseAnchor
 
     public List<PhaseAnchorCandidate> SkillIdCandidates { get; set; } = new();
 
-    /// <summary>“Boss 可选中”触发时监视的目标名称。</summary>
-    public string TargetableTargetName { get; set; } = string.Empty;
-
-    public double TargetableReferenceTimeSeconds { get; set; }
-
+    /// <summary>旧版“Boss可选中”候选；现在只用于抽取 <see cref="BossName"/>。</summary>
     public List<PhaseTargetableCandidate> TargetableCandidates { get; set; } = new();
 
     public bool HasAnyTrigger => Mode switch
@@ -113,14 +114,63 @@ public sealed class PhaseAnchor
         PhaseAnchorMode.Damage => AnchorAbilityId != 0,
         PhaseAnchorMode.Cast => CastTriggerAbilityId != 0,
         PhaseAnchorMode.SkillId => SkillIdTriggerAbilityId != 0,
-        PhaseAnchorMode.BossTargetable => !string.IsNullOrWhiteSpace(TargetableTargetName),
         _ => false,
     };
+
+    /// <summary>旧版 Boss可选中模式使用过的枚举值；加载旧配置时转换为首次伤害。</summary>
+    private const int LegacyBossTargetableMode = 3;
+
+    public static string PickBossName(IEnumerable<PhaseTargetableCandidate> candidates)
+    {
+        var list = candidates.ToList();
+        if (list.Count == 0)
+            return string.Empty;
+
+        // 过滤 FFLogs 的占位目标；没有可用名称时再回退到原始候选。
+        var usable = list.Where(static c => !IsGenericEnemyName(c.TargetName)).ToList();
+        if (usable.Count == 0)
+            usable = list;
+
+        // 阶段里事件最多的敌方 actor 通常就是主目标；同数量时取更早出现的。
+        var candidate = usable
+            .OrderByDescending(static c => c.HitCount)
+            .ThenBy(static c => c.ReferenceTimeSeconds)
+            .FirstOrDefault();
+        return candidate?.TargetName ?? string.Empty;
+    }
+
+    private static bool IsGenericEnemyName(string name)
+    {
+        return string.IsNullOrWhiteSpace(name)
+            || string.Equals(name, "Environment", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(name, "Multiple Enemies", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>升级后补齐 Boss 名，并迁移旧版 Boss可选中模式。</summary>
+    public bool NormalizeAfterUpgrade()
+    {
+        var changed = false;
+        if ((int)Mode == LegacyBossTargetableMode)
+        {
+            Mode = PhaseAnchorMode.Damage;
+            changed = true;
+        }
+
+        if (string.IsNullOrWhiteSpace(BossName) && TargetableCandidates.Count > 0)
+        {
+            BossName = PickBossName(TargetableCandidates);
+            changed = true;
+        }
+
+        return changed;
+    }
 
     public PhaseAnchor Clone() => new()
     {
         Index = Index,
         Name = Name,
+        BossName = BossName,
+        Enabled = Enabled,
         StartTimeSeconds = StartTimeSeconds,
         Mode = Mode,
         AnchorAbilityId = AnchorAbilityId,
@@ -135,8 +185,6 @@ public sealed class PhaseAnchor
         SkillIdTriggerAbilityName = SkillIdTriggerAbilityName,
         SkillIdTriggerTimeSeconds = SkillIdTriggerTimeSeconds,
         SkillIdCandidates = SkillIdCandidates.Select(static c => c.Clone()).ToList(),
-        TargetableTargetName = TargetableTargetName,
-        TargetableReferenceTimeSeconds = TargetableReferenceTimeSeconds,
         TargetableCandidates = TargetableCandidates.Select(static c => c.Clone()).ToList(),
     };
 }
