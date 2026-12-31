@@ -21,7 +21,7 @@ public sealed partial class MainWindow
             "团伤 → 团减；死刑命中自己 → 自身减伤；死刑只命中另一名坦克 → 可对队友使用的支援减（团减不会当支援减）。冷却、充能、升级技能等级和目标归属都会参与过滤。",
             MutedColor);
 
-        if (ImGui.RadioButton("整场新建（忽略已有条目）##auto-mode-new", autoMode == 1))
+        if (ImGui.RadioButton("整场新建（另存方案）##auto-mode-new", autoMode == 1))
         {
             autoMode = 1;
             autoRecommendation = null;
@@ -31,7 +31,7 @@ public sealed partial class MainWindow
             ImGui.SetTooltip("按当前方案的机制点重新排一整场，应用时会新建方案，不改动当前方案。");
 
         ImGui.SameLine();
-        if (ImGui.RadioButton("基于当前方案（保留已有条目）##auto-mode-current", autoMode == 0))
+        if (ImGui.RadioButton("基于当前方案（保留手动与导入）##auto-mode-current", autoMode == 0))
         {
             autoMode = 0;
             autoRecommendation = null;
@@ -54,7 +54,7 @@ public sealed partial class MainWindow
         ImGui.SameLine();
         ImGui.TextColored(MutedColor, $"方案等级：{levelSource}");
 
-        if (ImGui.Button("生成推荐##auto-generate") && !IsBusy)
+        if (Primary("生成推荐##auto-generate", !IsBusy))
             GenerateAutoRecommendation(plan);
 
         if (IsBusy)
@@ -125,7 +125,7 @@ public sealed partial class MainWindow
         if (!string.IsNullOrEmpty(autoRecommendation.ErrorMessage))
             SetError(autoRecommendation.ErrorMessage);
         else
-            statusMessage = $"已生成 {autoRecommendation.Suggestions.Count} 条自动推荐（{autoRecommendation.Uncovered.Count} 个机制未覆盖）。";
+            SetStatus($"已生成 {autoRecommendation.Suggestions.Count} 条自动推荐（{autoRecommendation.Uncovered.Count} 个机制未覆盖）。");
     }
 
     private void DrawAutoRecommendationResult(MitigationPlan plan, AutoPlanResult result, int planLevel)
@@ -175,6 +175,7 @@ public sealed partial class MainWindow
             ImGui.TableSetupColumn("分类", ImGuiTableColumnFlags.WidthFixed, Scaled(95));
             ImGui.TableSetupColumn("机制", ImGuiTableColumnFlags.WidthStretch);
             ImGui.TableSetupColumn("目标", ImGuiTableColumnFlags.WidthFixed, Scaled(130));
+            ImGui.TableSetupScrollFreeze(0, 1);
             ImGui.TableHeadersRow();
 
             foreach (var suggestion in result.Suggestions)
@@ -204,9 +205,7 @@ public sealed partial class MainWindow
 
         ImGui.Spacing();
 
-        if (ImGui.Button(
-                autoMode == 1 ? "新建自动推荐方案##auto-apply" : "应用到当前方案##auto-apply",
-                new Vector2(Scaled(180), 0)) && !IsBusy)
+        if (Primary(autoMode == 1 ? "新建自动推荐方案##auto-apply" : "应用到当前方案##auto-apply", !IsBusy))
         {
             ApplyAutoRecommendation(plan);
         }
@@ -264,6 +263,7 @@ public sealed partial class MainWindow
         ImGui.TableSetupColumn("类型", ImGuiTableColumnFlags.WidthFixed, Scaled(55));
         ImGui.TableSetupColumn("机制", ImGuiTableColumnFlags.WidthStretch);
         ImGui.TableSetupColumn("未覆盖原因", ImGuiTableColumnFlags.WidthStretch);
+        ImGui.TableSetupScrollFreeze(0, 1);
         ImGui.TableHeadersRow();
 
         foreach (var uncovered in result.Uncovered)

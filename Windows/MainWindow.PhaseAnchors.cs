@@ -10,9 +10,9 @@ public sealed partial class MainWindow
 {
     private void DrawPhaseAnchorsView(MitigationPlan plan)
     {
-        ImGui.TextColored(OkColor, "阶段锚点（按 P 校准时间轴）");
+        ImGui.TextColored(OkColor, "阶段校准");
         WrappedColored(
-            "每个阶段只能启用一种校准方式：首次伤害/伤害、读条、技能ID、Boss可选中，全部合并在同一个下拉栏里选择。P1 从战斗开始计时，不使用锚点；P2 起选中方式命中时会把时间轴跳到对应参考时间。",
+            "从 P2 开始，每阶段选一种触发方式。命中时，播放位置将对齐该阶段的参考时间。",
             MutedColor);
 
         var syncEnabled = plan.PhaseAnchorSyncEnabled;
@@ -27,8 +27,7 @@ public sealed partial class MainWindow
 
         if (!string.IsNullOrEmpty(plan.ReportCode) && plan.FightId > 0)
         {
-            if (ImGui.Button($"刷新阶段与机制##refresh-phase-anchors-{plan.Id}") && !IsBusy)
-                StartMechanicsRefresh(plan);
+            DrawRefreshButton(plan, "刷新阶段与机制");
 
             if (IsBusy && mechanicsTask is not null)
             {
@@ -79,7 +78,7 @@ public sealed partial class MainWindow
                 $"##phase-anchors-{plan.Id}",
                 6,
                 ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY | ImGuiTableFlags.SizingStretchProp,
-                new Vector2(0, Scaled(330))))
+                new Vector2(0, ListHeight())))
         {
             ImGui.TableSetupColumn("阶段", ImGuiTableColumnFlags.WidthFixed, Scaled(70));
             ImGui.TableSetupColumn("阶段起点", ImGuiTableColumnFlags.WidthFixed, Scaled(75));
@@ -87,6 +86,7 @@ public sealed partial class MainWindow
             ImGui.TableSetupColumn("参考时间", ImGuiTableColumnFlags.WidthFixed, Scaled(75));
             ImGui.TableSetupColumn("操作", ImGuiTableColumnFlags.WidthFixed, Scaled(65));
             ImGui.TableSetupColumn("##pad", ImGuiTableColumnFlags.WidthFixed, Scaled(18));
+            ImGui.TableSetupScrollFreeze(0, 1);
             ImGui.TableHeadersRow();
 
             foreach (var phase in plan.PhaseAnchors)

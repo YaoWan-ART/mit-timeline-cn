@@ -23,6 +23,7 @@ public sealed class PlaybackService : IDisposable
 
     private uint[] highlightedActions = Array.Empty<uint>();
     private bool previewActive;
+    private double previewStartSeconds;
     private double phaseOffsetSeconds;
     private string phaseAnchorLabel = string.Empty;
     private string lastPlanId = string.Empty;
@@ -101,7 +102,7 @@ public sealed class PlaybackService : IDisposable
 
         if (previewActive)
         {
-            elapsed = previewStopwatch.Elapsed.TotalSeconds;
+            elapsed = previewStartSeconds + previewStopwatch.Elapsed.TotalSeconds;
             var previewEnd = GetPreviewEndSeconds(plan);
             if (plan is null || elapsed > previewEnd)
             {
@@ -157,7 +158,7 @@ public sealed class PlaybackService : IDisposable
             return;
         }
 
-        var effectiveTime = elapsed + config.TimeOffsetSeconds + plan.TimeOffsetSeconds + phaseOffsetSeconds;
+        var effectiveTime = TimelineTime(plan);
         HashSet<uint>? set = null;
 
         foreach (var entry in plan.Entries)
@@ -183,12 +184,29 @@ public sealed class PlaybackService : IDisposable
             Volatile.Write(ref highlightedActions, next);
     }
 
+    /// <summary>播放游标与高亮使用相同的全局、方案和阶段偏移。</summary>
+    public double TimelineTime(MitigationPlan plan)
+        => IsPlaying ? CurrentTimeSeconds + config.TimeOffsetSeconds + plan.TimeOffsetSeconds + phaseOffsetSeconds : 0;
+
+    public void SeekPreview(double timelineSeconds)
+    {
+        var plan = config.GetActivePlan();
+        if (!previewActive || plan is null || !double.IsFinite(timelineSeconds))
+            return;
+
+        previewStartSeconds = Math.Clamp(timelineSeconds - config.TimeOffsetSeconds - plan.TimeOffsetSeconds,
+            0, GetPreviewEndSeconds(plan));
+        previewStopwatch.Restart();
+        CurrentTimeSeconds = previewStartSeconds;
+    }
+
     public bool StartPreview()
     {
         var plan = config.GetActivePlan();
         if (plan is null || plan.Entries.Count == 0)
             return false;
 
+        previewStartSeconds = 0;
         previewStopwatch.Restart();
         previewActive = true;
         timer.Stop();
@@ -276,13 +294,15 @@ public sealed class PlaybackService : IDisposable
         if (plan is null)
             return 0;
 
-        if (plan.FightDurationSeconds > 0)
-            return plan.FightDurationSeconds + config.LingerSeconds + 1.0;
+        return TimelineDuration(plan) + Math.Max(0, -config.TimeOffsetSeconds - plan.TimeOffsetSeconds) + config.LingerSeconds + 2;
+    }
 
-        if (plan.Entries.Count == 0)
-            return 0;
-
-        return plan.MaxEntryTimeSeconds + config.LingerSeconds + 2.0;
+    public static double TimelineDuration(MitigationPlan plan)
+    {
+        var end = Math.Max(plan.FightDurationSeconds, plan.MaxEntryTimeSeconds);
+        foreach (var mechanic in plan.Mechanics)
+            end = Math.Max(end, mechanic.TimeSeconds);
+        return end;
     }
 
     private void SetHighlights(uint[] next)

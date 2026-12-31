@@ -56,114 +56,118 @@ public sealed partial class MainWindow
         }
     }
 
+    private bool killsOnly;
+    private string fightSearch = string.Empty;
+    private bool scrollToFight;
+
     private void DrawImportTab()
     {
         var busy = IsBusy;
-
-        ImGui.TextWrapped("粘贴国服 FFLogs 报告链接（如 https://cn.fflogs.com/reports/xxxx#fight=5）或直接填写报告代码。");
-        ImGui.TextColored(
-            WarningColor,
-            "v1 技能库只覆盖四个坦克职业（骑士 / 战士 / 暗黑骑士 / 绝枪战士）的减伤与治疗技能。");
-
+        ImGui.TextColored(OkColor, "01    读取国服 FFLogs 报告");
         if (string.IsNullOrWhiteSpace(Config.FflogsClientId) || string.IsNullOrWhiteSpace(Config.FflogsClientSecret))
         {
-            ImGui.Spacing();
-            WrappedColored("尚未填写 FFLogs API 凭据。请先到“设置”页填写 Client ID 和 Client Secret。", WarningColor);
-            if (ImGui.Button("去填写 FFLogs 设置"))
+            WrappedColored("首次导入需要填写 Client ID 和 Client Secret。也可以先新建空白方案。", WarningColor);
+            if (Primary("配置 FFLogs"))
                 activeTab = 2;
-        }
-
-        ImGui.Spacing();
-        ImGui.TextUnformatted("报告链接或代码");
-        ImGui.InputText("##report-input", ref reportInput, 512);
-        ImGui.SameLine();
-        if (ImGui.Button("解析报告") && !busy)
-            StartReportLoad();
-
-        if (busy)
-        {
             ImGui.SameLine();
-            ImGui.TextColored(WarningColor, "正在请求 FFLogs，请稍候...");
+            if (ImGui.Button("新建空白方案"))
+            {
+                CreateEmptyPlan();
+                activeTab = 1;
+            }
+            return;
         }
 
-        ImGui.Spacing();
+        ImGui.BeginDisabled(busy);
+        ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X - Scaled(110));
+        ImGui.InputTextWithHint("##report-input", "粘贴报告链接或代码，支持 #fight=5 和 #fight=last", ref reportInput, 512);
+        ImGui.EndDisabled();
+        ImGui.SameLine();
+        if (Primary("解析报告", !busy && !string.IsNullOrWhiteSpace(reportInput)))
+            StartReportLoad();
 
         if (report is null)
         {
-            ImGui.TextColored(MutedColor, "还没有读取报告。");
+            WrappedColored("读取报告后，选择一场战斗和一名坦克，即可生成独立方案。", MutedColor);
+            return;
+        }
+        if (reportInput.Trim() != Config.LastReportInput)
+        {
+            WrappedColored("输入已更改，请重新解析报告。", WarningColor);
             return;
         }
 
-        ImGui.TextColored(OkColor, $"报告：《{report.Title}》（代码 {currentReportCode}）");
-        ImGui.TextUnformatted("选择战斗：");
-
-        var supported = report.Fights.Where(f => f.EncounterId != 0).ToList();
-        if (supported.Count == 0)
+        WrappedColored($"{report.Title}    /    {currentReportCode}", MutedColor);
+        var height = Math.Max(Scaled(185), ImGui.GetContentRegionAvail().Y - Scaled(74));
+        var width = ImGui.GetContentRegionAvail().X * 0.56f;
+        var visible = false;
+        if (ImGui.BeginChild("##fight-panel", new System.Numerics.Vector2(width, height), true))
         {
-            ImGui.TextColored(ErrorColor, "报告里没有可用的副本战斗记录（encounterID=0 的杂兵战不支持）。");
-            return;
-        }
-
-        foreach (var fight in supported)
-        {
-            var selected = selectedFight?.Id == fight.Id;
-            var label = $"#{fight.Id}  {fight.Name}  |  {(fight.Kill ? "击杀" : "未击杀")}  |  {PlaybackService.FormatTime(fight.DurationSeconds)}";
-            if (ImGui.Selectable(label, selected) && !busy)
-                SelectFight(fight);
-        }
-
-        if (selectedFight is null)
-            return;
-
-        ImGui.Separator();
-        ImGui.TextColored(OkColor, $"已选择：#{selectedFight.Id} {selectedFight.Name}");
-        ImGui.TextUnformatted("选择参考玩家：");
-
-        if (players.Count == 0)
-        {
-            ImGui.TextColored(MutedColor, "正在读取或尚未读取玩家列表...");
-            return;
-        }
-
-        foreach (var player in players)
-        {
-            var selected = selectedPlayer is not null
-                           && selectedPlayer.ActorId == player.ActorId
-                           && selectedPlayer.Name == player.Name
-                           && selectedPlayer.Role == player.Role;
-
-            var label = $"{player.DisplayLabel}  (actor id {player.ActorId})";
-            if (ImGui.Selectable(label, selected) && !busy)
+            ImGui.TextColored(OkColor, "02    选择战斗");
+            ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X - Scaled(115));
+            ImGui.InputTextWithHint("##fight-filter", "搜索首领或编号", ref fightSearch, 90);
+            ImGui.SameLine();
+            ImGui.Checkbox("仅击杀", ref killsOnly);
+            if (ImGui.BeginChild("##fight-results", System.Numerics.Vector2.Zero))
             {
-                selectedPlayer = player;
-                errorMessage = string.Empty;
+                var count = 0;
+                foreach (var fight in report.Fights)
+                {
+                    if (fight.EncounterId == 0 || (killsOnly && !fight.Kill)
+                        || (!fight.Name.Contains(fightSearch, StringComparison.OrdinalIgnoreCase)
+                            && !($"#{fight.Id}").Contains(fightSearch)))
+                        continue;
+                    count++;
+                    var selected = selectedFight?.Id == fight.Id;
+                    var label = $"#{fight.Id}   {(fight.Kill ? "击杀" : "未过")}   {PlaybackService.FormatTime(fight.DurationSeconds)}   {fight.Name}";
+                    if (ImGui.Selectable(label, selected) && !busy)
+                        SelectFight(fight);
+                    if (selected && scrollToFight)
+                        ImGui.SetScrollHereY(0.4f);
+                    visible |= selectedFight?.Id == fight.Id;
+                }
+                scrollToFight = false;
+                if (count == 0)
+                    WrappedColored("没有匹配的战斗，请调整筛选条件。", MutedColor);
+            }
+            ImGui.EndChild();
+        }
+        ImGui.EndChild();
+
+        ImGui.SameLine();
+        if (ImGui.BeginChild("##player-panel", new System.Numerics.Vector2(0, height), true))
+        {
+            ImGui.TextColored(OkColor, "03    选择参考玩家");
+            if (!visible || selectedFight is null)
+                WrappedColored("请从左侧选择战斗。", MutedColor);
+            else
+            {
+                WrappedColored($"#{selectedFight.Id}   {selectedFight.Name}", MutedColor);
+                if (players.Count == 0)
+                    WrappedColored(busy ? "正在读取玩家…" : "没有玩家数据，点击左侧战斗重试。", MutedColor);
+                foreach (var player in players.OrderByDescending(p => p.Role == "tank"))
+                {
+                    var label = $"{player.DisplayLabel}##actor-{player.ActorId}";
+                    if (ImGui.Selectable(label, selectedPlayer == player) && !busy)
+                    {
+                        selectedPlayer = player;
+                        errorMessage = string.Empty;
+                    }
+                    if (ImGui.IsItemHovered())
+                        ImGui.SetTooltip($"Actor ID  {player.ActorId}");
+                }
             }
         }
-
-        if (selectedPlayer is null)
-        {
-            ImGui.TextColored(MutedColor, "请选择一名参考玩家。");
+        ImGui.EndChild();
+        if (!visible || selectedPlayer is null || selectedFight is null)
             return;
-        }
+        if (selectedPlayer.Role != "tank" || MitigationLibrary.JobIdFromFflogsType(selectedPlayer.Type) == 0)
+            WrappedColored("技能库仅覆盖四坦，此玩家可能没有可导入的减伤。", WarningColor);
 
-        var jobId = MitigationLibrary.JobIdFromFflogsType(selectedPlayer.Type);
-        if (selectedPlayer.Role != "tank" || jobId == 0)
-        {
-            ImGui.Spacing();
-            WrappedColored(
-                "注意：这个玩家不是四坦技能库覆盖的职业（或职业类型无法识别），导入结果可能为空。",
-                WarningColor);
-        }
-
-        ImGui.Spacing();
-        if (ImGui.Button("导入为时间轴") && !busy)
+        if (Primary("导入为时间轴", !busy))
             StartImport();
-
-        if (IsBusy)
-        {
-            ImGui.SameLine();
-            ImGui.TextColored(WarningColor, "导入中...");
-        }
+        ImGui.SameLine();
+        WrappedColored($"#{selectedFight.Id}   {selectedFight.Name}    /    {selectedPlayer.DisplayLabel}", MutedColor);
     }
 
     private void StartReportLoad()
@@ -179,8 +183,6 @@ public sealed partial class MainWindow
             SetError(parseError);
             return;
         }
-
-        ApplySettingsFromUi(save: true);
 
         if (string.IsNullOrWhiteSpace(Config.FflogsClientId) || string.IsNullOrWhiteSpace(Config.FflogsClientSecret))
         {
@@ -205,7 +207,7 @@ public sealed partial class MainWindow
         var code = parsed.Code;
         var client = plugin.FflogsClient;
         reportTask = Task.Run(() => client.GetReportAsync(code));
-        statusMessage = "正在读取报告信息...";
+        SetStatus("正在读取报告信息...");
         errorMessage = string.Empty;
     }
 
@@ -215,6 +217,9 @@ public sealed partial class MainWindow
         {
             var result = task.GetAwaiter().GetResult();
             report = result;
+            killsOnly = false;
+            fightSearch = string.Empty;
+            scrollToFight = true;
             selectedFight = null;
             selectedPlayer = null;
             players.Clear();
@@ -308,7 +313,7 @@ public sealed partial class MainWindow
         selectedPlayer = null;
         var client = plugin.FflogsClient;
         playersTask = Task.Run(() => client.GetPlayersAsync(code, fight.Id));
-        statusMessage = $"正在读取战斗 #{fight.Id} 的玩家列表...";
+        SetStatus($"正在读取战斗 #{fight.Id} 的玩家列表...");
         errorMessage = string.Empty;
     }
 
@@ -349,8 +354,6 @@ public sealed partial class MainWindow
             return;
         }
 
-        ApplySettingsFromUi(save: true);
-
         var code = currentReportCode;
         var fight = selectedFight;
         var player = selectedPlayer;
@@ -382,7 +385,7 @@ public sealed partial class MainWindow
         var client = plugin.FflogsClient;
 
         errorMessage = string.Empty;
-        statusMessage = "正在导入减伤记录与机制点...";
+        SetStatus("正在导入减伤记录与机制点...");
 
         importTask = Task.Run(async () =>
         {
@@ -496,9 +499,10 @@ public sealed partial class MainWindow
             if (result.Warnings.Count > 0)
                 status += $"\n提示（{result.Warnings.Count} 条）：" + string.Join("；", result.Warnings.Take(3));
 
-            status += "\n下一步：在“时间轴”页的“副本绑定”里给该方案绑定对应副本，之后才会参与自动切换。";
+            status += "\n下一步：在“时间轴”页的“方案设置”里给该方案绑定对应副本，之后才会参与自动切换。";
 
             SetStatus(status);
+            timelineView = 0;
             activeTab = 1;
         }
         catch (Exception ex)

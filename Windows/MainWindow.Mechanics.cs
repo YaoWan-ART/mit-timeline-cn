@@ -21,23 +21,16 @@ public sealed partial class MainWindow
         var tankbusterCount = plan.Mechanics.Count(static m => m.Kind == MechanicKind.Tankbuster);
         var otherCount = plan.Mechanics.Count(static m => m.Kind == MechanicKind.Other);
 
-        ImGui.TextUnformatted("搜索");
-        ImGui.SameLine();
         ImGui.SetNextItemWidth(Scaled(210));
-        ImGui.InputText("##mechanic-search", ref mechanicSearch, 128);
-
+        ImGui.InputTextWithHint("##mechanic-search", "搜索机制名称", ref mechanicSearch, 128);
         ImGui.SameLine();
-        if (ImGui.RadioButton($"全部 {plan.Mechanics.Count}##mech-filter-all", mechanicFilter == 0))
-            mechanicFilter = 0;
+        Segment($"全部  {plan.Mechanics.Count}##mech-all", 0, ref mechanicFilter, 100);
         ImGui.SameLine();
-        if (ImGui.RadioButton($"团伤 {raidwideCount}##mech-filter-party", mechanicFilter == 1))
-            mechanicFilter = 1;
+        Segment($"团伤  {raidwideCount}##mech-party", 1, ref mechanicFilter, 100);
         ImGui.SameLine();
-        if (ImGui.RadioButton($"死刑 {tankbusterCount}##mech-filter-tank", mechanicFilter == 2))
-            mechanicFilter = 2;
+        Segment($"死刑  {tankbusterCount}##mech-tank", 2, ref mechanicFilter, 100);
         ImGui.SameLine();
-        if (ImGui.RadioButton($"其他 {otherCount}##mech-filter-other", mechanicFilter == 3))
-            mechanicFilter = 3;
+        Segment($"其他  {otherCount}##mech-other", 3, ref mechanicFilter, 100);
 
         var filtered = new List<MechanicMarker>();
         var search = mechanicSearch.Trim();
@@ -54,10 +47,6 @@ public sealed partial class MainWindow
             filtered.Add(mechanic);
         }
 
-        WrappedColored(
-            $"显示 {filtered.Count} / {plan.Mechanics.Count} 个机制；点“＋减伤”选择技能，条目时间会设为该机制的伤害落点。",
-            MutedColor);
-
         var staleTargetCount = plan.Mechanics.Count(
             static m => m.Kind == MechanicKind.Tankbuster && m.TargetActorIds.Count == 0);
         if (staleTargetCount > 0)
@@ -69,8 +58,7 @@ public sealed partial class MainWindow
 
         if (!string.IsNullOrEmpty(plan.ReportCode) && plan.FightId > 0)
         {
-            if (ImGui.Button($"刷新机制##refresh-mechanics-{plan.Id}") && !IsBusy)
-                StartMechanicsRefresh(plan);
+            DrawRefreshButton(plan, "刷新机制");
 
             if (IsBusy && mechanicsTask is not null)
             {
@@ -128,18 +116,19 @@ public sealed partial class MainWindow
                 $"##mechanics-{plan.Id}",
                 7,
                 ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY | ImGuiTableFlags.SizingStretchProp,
-                new Vector2(0, Scaled(360))))
+                new Vector2(0, ListHeight())))
         {
             return;
         }
 
-        ImGui.TableSetupColumn("时间", ImGuiTableColumnFlags.WidthFixed, Scaled(60));
+        ImGui.TableSetupColumn("时间", ImGuiTableColumnFlags.WidthFixed, Scaled(76));
         ImGui.TableSetupColumn("类型", ImGuiTableColumnFlags.WidthFixed, Scaled(50));
         ImGui.TableSetupColumn("目标", ImGuiTableColumnFlags.WidthFixed, Scaled(75));
         ImGui.TableSetupColumn("机制", ImGuiTableColumnFlags.WidthStretch);
         ImGui.TableSetupColumn("添加减伤", ImGuiTableColumnFlags.WidthFixed, Scaled(90));
         ImGui.TableSetupColumn("删除", ImGuiTableColumnFlags.WidthFixed, Scaled(55));
         ImGui.TableSetupColumn("##pad", ImGuiTableColumnFlags.WidthFixed, Scaled(18));
+        ImGui.TableSetupScrollFreeze(0, 1);
         ImGui.TableHeadersRow();
 
         for (var i = 0; i < mechanics.Count; i++)
@@ -251,6 +240,7 @@ public sealed partial class MainWindow
         plan.SortEntries();
         editingEntry = null;
         pendingDeleteEntry = null;
+        autoRecommendation = null;
         Config.Save();
         SetStatus(
             $"已为机制“{mechanic.Name}”添加减伤：{skill.Name}（{PlaybackService.FormatTime(time)}）。可在“减伤时间轴”里查看。");
@@ -303,6 +293,7 @@ public sealed partial class MainWindow
         {
             plan.Mechanics.Remove(pendingDeleteMechanic);
             pendingDeleteMechanic = null;
+            autoRecommendation = null;
             Config.Save();
             SetStatus("机制点已删除。");
         }
@@ -360,12 +351,34 @@ public sealed partial class MainWindow
             });
             plan.SortMechanics();
             pendingDeleteMechanic = null;
+            autoRecommendation = null;
             Config.Save();
             manualMechanicName = string.Empty;
             SetStatus($"已手动添加机制：{name}（{PlaybackService.FormatTime(time)}）。");
         }
 
         ImGui.Separator();
+    }
+
+    private void DrawRefreshButton(MitigationPlan plan, string label)
+    {
+        var popup = $"refresh-confirm-{plan.Id}";
+        if (ImGui.Button($"{label}##refresh-{plan.Id}") && !IsBusy)
+            ImGui.OpenPopup(popup);
+        if (!ImGui.BeginPopup(popup))
+            return;
+        ImGui.TextColored(WarningColor, "重新读取 FFLogs 机制和阶段？");
+        ImGui.TextUnformatted($"将覆盖阶段锚点，并清除 {plan.Entries.Count(e => e.Source == TimelineEntrySource.Auto)} 条自动减伤。");
+        ImGui.TextUnformatted("保留手动机制、手动减伤和导入的减伤。");
+        if (Primary("确认刷新", !IsBusy))
+        {
+            StartMechanicsRefresh(plan);
+            ImGui.CloseCurrentPopup();
+        }
+        ImGui.SameLine();
+        if (ImGui.Button("取消"))
+            ImGui.CloseCurrentPopup();
+        ImGui.EndPopup();
     }
 
     private void StartMechanicsRefresh(MitigationPlan plan)
@@ -375,7 +388,7 @@ public sealed partial class MainWindow
 
         mechanicsTaskPlanId = plan.Id;
         errorMessage = string.Empty;
-        statusMessage = "正在从 FFLogs 刷新机制点...";
+        SetStatus("正在从 FFLogs 刷新机制点...");
 
         var code = plan.ReportCode;
         var fightId = plan.FightId;

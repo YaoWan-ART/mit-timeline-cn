@@ -28,7 +28,13 @@ public sealed partial class MainWindow
 
     private string lastImportWarnings = string.Empty;
 
-    // 时间轴视图：0=减伤条目，1=机制点，2=自动推荐
+    private bool showPlanSettings;
+    private string? observedPlanId;
+    private string entrySearch = string.Empty;
+    private bool followPlayback;
+    private TimelineEntry? lastFollowed;
+    private float lastListHeight;
+
     private int timelineView;
 
     // 机制点
@@ -64,7 +70,7 @@ public sealed partial class MainWindow
 
         var active = Config.GetActivePlan();
         var preview = active is null ? "选择方案..." : active.Name;
-        ImGui.SetNextItemWidth(Scaled(430));
+        ImGui.SetNextItemWidth(Math.Max(Scaled(220), ImGui.GetContentRegionAvail().X - Scaled(240)));
         if (ImGui.BeginCombo("##plan-select", preview))
         {
             foreach (var candidate in Config.Plans)
@@ -84,6 +90,9 @@ public sealed partial class MainWindow
             ImGui.EndCombo();
         }
 
+        ImGui.SameLine();
+        if (ImGui.Button(showPlanSettings ? "收起设置" : "方案设置"))
+            showPlanSettings = !showPlanSettings;
         ImGui.SameLine();
         if (ImGui.Button("新建##new-plan"))
             CreateEmptyPlan();
@@ -109,10 +118,13 @@ public sealed partial class MainWindow
             return;
         }
 
+        WrappedColored($"{plan.JobName}    /    {(plan.TerritoryTypeId == 0 ? "未绑定副本" : plan.DutyName)}    /    偏移 {plan.TimeOffsetSeconds:+0.0;-0.0;0.0} 秒", MutedColor);
+        if (showPlanSettings)
+            DrawPlanSettings(plan);
         DrawActivePlan(plan);
     }
 
-    private void DrawActivePlan(MitigationPlan plan)
+    private void DrawPlanSettings(MitigationPlan plan)
     {
         ImGui.Separator();
 
@@ -187,24 +199,25 @@ public sealed partial class MainWindow
             ? $"来源  {plan.ReportTitle}  ·  #{plan.FightId} {plan.EncounterName}  ·  玩家 {plan.ReferencePlayerName}  ·  时长 {PlaybackService.FormatTime(plan.FightDurationSeconds)}"
             : $"手动方案  ·  创建于 {plan.ImportedAtUtc.ToLocalTime():yyyy-MM-dd HH:mm}";
         WrappedColored(sourceLine, MutedColor);
+    }
 
+    private void DrawActivePlan(MitigationPlan plan)
+    {
+        ImGui.Separator();
         DrawPlaybackBar();
-
-        ImGui.Separator();
-
-        if (ImGui.RadioButton($"减伤时间轴 ({plan.Entries.Count})##view-entries", timelineView == 0))
-            timelineView = 0;
         ImGui.SameLine();
-        if (ImGui.RadioButton($"机制点 ({plan.Mechanics.Count})##view-mechanics", timelineView == 1))
-            timelineView = 1;
+        DrawNextEntry(plan);
+        DrawOverview(plan);
+        var width = (ImGui.GetContentRegionAvail().X - ImGui.GetStyle().ItemSpacing.X * 3) / 4;
+        var units = width / Scaled(1);
+        Segment($"减伤时间轴  {plan.Entries.Count}##entries", 0, ref timelineView, units);
         ImGui.SameLine();
-        if (ImGui.RadioButton("自动推荐##view-auto", timelineView == 2))
-            timelineView = 2;
+        Segment($"机制点  {plan.Mechanics.Count}##mechanics", 1, ref timelineView, units);
         ImGui.SameLine();
-        if (ImGui.RadioButton($"阶段锚点 ({plan.PhaseAnchors.Count})##view-anchors", timelineView == 3))
-            timelineView = 3;
-
-        ImGui.Separator();
+        Segment("自动推荐", 2, ref timelineView, units);
+        ImGui.SameLine();
+        Segment($"阶段锚点  {plan.PhaseAnchors.Count}##anchors", 3, ref timelineView, units);
+        ImGui.Spacing();
 
         if (timelineView == 0)
             DrawEntriesView(plan);
@@ -231,6 +244,7 @@ public sealed partial class MainWindow
         if (ImGui.Selectable("未设置##cotank-job-option-0", plan.CoTankJobId == 0))
         {
             plan.CoTankJobId = 0;
+            autoRecommendation = null;
             Config.Save();
             SetStatus("已清除另一名坦克的职业设置；已有条目的目标不会改变。");
             ImGui.CloseCurrentPopup();
@@ -241,6 +255,7 @@ public sealed partial class MainWindow
             if (ImGui.Selectable($"{jobName}##cotank-job-option-{jobId}", plan.CoTankJobId == jobId))
             {
                 plan.CoTankJobId = jobId;
+                autoRecommendation = null;
                 MitigationTargetExtensions.NormalizeLegacyTargets(plan);
                 Config.Save();
                 SetStatus($"已把支援减目标职业设为 {jobName}。");
@@ -266,9 +281,9 @@ public sealed partial class MainWindow
         var changed = false;
         if (ImGui.Selectable("通用##job-option-0", plan.JobId == 0))
         {
+            changed = plan.JobId != 0;
             plan.JobId = 0;
             plan.JobName = "通用";
-            changed = true;
             ImGui.CloseCurrentPopup();
         }
 
@@ -276,9 +291,9 @@ public sealed partial class MainWindow
         {
             if (ImGui.Selectable($"{jobName}##job-option-{jobId}", plan.JobId == jobId))
             {
+                changed = plan.JobId != jobId;
                 plan.JobId = jobId;
                 plan.JobName = jobName;
-                changed = true;
                 ImGui.CloseCurrentPopup();
             }
         }
@@ -302,13 +317,9 @@ public sealed partial class MainWindow
 
     private void DrawPlaybackBar()
     {
-        ImGui.AlignTextToFramePadding();
-        ImGui.TextUnformatted("播放");
-        ImGui.SameLine();
-
         if (Playback.IsPreviewActive)
         {
-            if (ImGui.Button("停止测试##preview-stop"))
+            if (Primary("停止测试##preview-stop"))
             {
                 Playback.StopPreview();
                 SetStatus("测试播放已停止。");
@@ -316,7 +327,7 @@ public sealed partial class MainWindow
         }
         else
         {
-            if (ImGui.Button("测试播放##preview-start"))
+            if (Primary("测试播放##preview-start"))
             {
                 if (!Playback.StartPreview())
                     SetError("当前方案没有条目，无法测试播放。");
@@ -341,15 +352,17 @@ public sealed partial class MainWindow
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip("等同于 /mits start；手动计时不会自动重置。");
 
+        if (Playback.IsPreviewActive)
+            return;
+
         ImGui.SameLine();
+        ImGui.BeginDisabled(!Playback.IsPlaying);
         if (ImGui.Button("停止##stop-playback"))
         {
             Playback.Stop();
             SetStatus("已停止播放与计时。");
         }
-
-        ImGui.SameLine();
-        ImGui.TextColored(MutedColor, Playback.StatusText);
+        ImGui.EndDisabled();
     }
 
     private void DrawEntriesView(MitigationPlan plan)
@@ -360,65 +373,97 @@ public sealed partial class MainWindow
         if (pendingDeleteEntry is not null && !plan.Entries.Contains(pendingDeleteEntry))
             pendingDeleteEntry = null;
 
-        DrawEditEntryPanel(plan);
-        DrawDeleteEntryConfirm(plan);
-
-        if (plan.Entries.Count == 0)
-        {
-            ImGui.TextColored(MutedColor, "这个方案还没有减伤条目。");
-        }
-        else
-        {
-            DrawEntriesTable(plan);
-        }
-
-        ImGui.Spacing();
-        if (ImGui.Button(
-                showManualEntryForm
-                    ? "收起手动添加##toggle-manual-entry"
-                    : "＋ 手动添加条目##toggle-manual-entry"))
+        if (Primary(showManualEntryForm ? "收起添加" : "＋ 添加减伤"))
         {
             showManualEntryForm = !showManualEntryForm;
+            editingEntry = pendingDeleteEntry = null;
         }
+        ImGui.SameLine();
+        ImGui.SetNextItemWidth(Scaled(235));
+        ImGui.InputTextWithHint("##entry-search", "搜索技能、目标、备注或时间", ref entrySearch, 128);
+        if (entrySearch.Length > 0)
+        {
+            ImGui.SameLine();
+            if (ImGui.Button("清空##entry-search"))
+                entrySearch = string.Empty;
+        }
+        ImGui.SameLine();
+        if (ImGui.Checkbox("跟随播放", ref followPlayback))
+            lastFollowed = null;
 
         if (showManualEntryForm)
             DrawManualAddPanel(plan);
-
+        DrawEditEntryPanel(plan);
+        DrawDeleteEntryConfirm(plan);
         if (!string.IsNullOrEmpty(lastImportWarnings))
-        {
-            ImGui.Separator();
             WrappedColored("导入提示：" + lastImportWarnings, WarningColor);
+        if (plan.Entries.Count > 0)
+            DrawEntriesTable(plan);
+        else
+        {
+            WrappedColored("还没有减伤。可以手动添加，或根据机制生成推荐。", MutedColor);
+            if (ImGui.Button("查看机制点"))
+                timelineView = 1;
+            ImGui.SameLine();
+            if (ImGui.Button("前往自动推荐"))
+                timelineView = 2;
         }
     }
 
     private void DrawEntriesTable(MitigationPlan plan)
     {
+        var listHeight = ListHeight();
+        if (lastListHeight != listHeight)
+            lastFollowed = null;
+        lastListHeight = listHeight;
         if (!ImGui.BeginTable(
                 $"##entries-{plan.Id}",
-                8,
-                ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY | ImGuiTableFlags.SizingStretchProp,
-                new Vector2(0, Scaled(330))))
+                6,
+                ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY | ImGuiTableFlags.SizingStretchProp,
+                new Vector2(0, listHeight)))
         {
             return;
         }
 
-        ImGui.TableSetupColumn("时间", ImGuiTableColumnFlags.WidthFixed, Scaled(60));
-        ImGui.TableSetupColumn("技能", ImGuiTableColumnFlags.WidthFixed, Scaled(165));
+        ImGui.TableSetupColumn("时间", ImGuiTableColumnFlags.WidthFixed, Scaled(76));
+        ImGui.TableSetupColumn("技能", ImGuiTableColumnFlags.WidthFixed, Scaled(145));
         ImGui.TableSetupColumn("目标", ImGuiTableColumnFlags.WidthFixed, Scaled(80));
         ImGui.TableSetupColumn("类型", ImGuiTableColumnFlags.WidthFixed, Scaled(110));
         ImGui.TableSetupColumn("备注", ImGuiTableColumnFlags.WidthStretch);
-        ImGui.TableSetupColumn("编辑", ImGuiTableColumnFlags.WidthFixed, Scaled(55));
-        ImGui.TableSetupColumn("删除", ImGuiTableColumnFlags.WidthFixed, Scaled(55));
-        ImGui.TableSetupColumn("##pad", ImGuiTableColumnFlags.WidthFixed, Scaled(18));
+        ImGui.TableSetupColumn("操作", ImGuiTableColumnFlags.WidthFixed, Scaled(116));
+        ImGui.TableSetupScrollFreeze(0, 1);
         ImGui.TableHeadersRow();
+
+        var term = entrySearch.Trim();
+        var now = Playback.TimelineTime(plan);
+        var found = false;
+        var located = false;
 
         for (var i = 0; i < plan.Entries.Count; i++)
         {
             var entry = plan.Entries[i];
+            var time = PlaybackService.FormatTime(entry.TimeSeconds);
+            if (term.Length > 0 && !entry.Name.Contains(term, StringComparison.OrdinalIgnoreCase)
+                && !entry.Target.ToChinese().Contains(term) && !time.Contains(term)
+                && !(entry.Note?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false))
+                continue;
+
+            found = true;
             ImGui.TableNextRow();
+            var upcoming = Playback.IsPlaying && !located && entry.TimeSeconds >= now;
+            if (upcoming)
+            {
+                located = true;
+                ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg0, ImGui.GetColorU32(Selected));
+            }
 
             ImGui.TableNextColumn();
-            ImGui.TextUnformatted(PlaybackService.FormatTime(entry.TimeSeconds));
+            ImGui.TextColored(upcoming ? OkColor : MutedColor, time);
+            if (upcoming && followPlayback && (lastFollowed != entry || !ImGui.IsItemVisible()))
+            {
+                ImGui.SetScrollY(Math.Max(0, ImGui.GetCursorPosY() - listHeight * 0.4f - ImGui.GetTextLineHeight()));
+                lastFollowed = entry;
+            }
 
             ImGui.TableNextColumn();
             DrawSkillIcon(entry.ActionId, 24);
@@ -446,6 +491,7 @@ public sealed partial class MainWindow
             ImGui.TableNextColumn();
             if (ImGui.SmallButton($"编辑##entry-edit-{plan.Id}-{i}"))
             {
+                showManualEntryForm = false;
                 editingEntry = entry;
                 editEntryTime = (float)entry.TimeSeconds;
                 editEntryActionId = entry.ActionId;
@@ -455,15 +501,25 @@ public sealed partial class MainWindow
                 errorMessage = string.Empty;
             }
 
-            ImGui.TableNextColumn();
+            ImGui.SameLine();
             if (ImGui.SmallButton($"删除##entry-del-{plan.Id}-{i}"))
             {
+                showManualEntryForm = false;
                 pendingDeleteEntry = entry;
                 if (editingEntry == entry)
                     editingEntry = null;
             }
         }
 
+        if (!found)
+        {
+            ImGui.TableNextRow();
+            ImGui.TableNextColumn();
+            ImGui.TableNextColumn();
+            ImGui.TextColored(MutedColor, "没有匹配的减伤");
+        }
+        if (!located)
+            lastFollowed = null;
         ImGui.EndTable();
     }
 
@@ -483,14 +539,13 @@ public sealed partial class MainWindow
         var selectorTime = float.IsNaN(editEntryTime) || float.IsInfinity(editEntryTime)
             ? 0d
             : Math.Max(0d, editEntryTime);
-        ImGui.SetNextItemWidth(Scaled(260));
+        ImGui.SetNextItemWidth(Scaled(210));
         DrawSkillSelector("技能", "edit-skill", ref editEntryActionId, plan, selectorTime, planLevel, editingEntry);
         ImGui.SameLine();
         ImGui.SetNextItemWidth(Scaled(115));
         DrawTargetSelector("目标", "edit-target", ref editEntryTarget);
-        ImGui.SameLine();
 
-        if (ImGui.Button("应用修改##edit-entry-apply"))
+        if (Primary("应用修改##edit-entry-apply"))
         {
             var skill = MitigationLibrary.FindById(editEntryActionId);
             var time = Math.Round((double)selectorTime, 2);
@@ -514,6 +569,7 @@ public sealed partial class MainWindow
                     editingEntry.Source = TimelineEntrySource.Manual;
 
                 plan.SortEntries();
+                autoRecommendation = null;
                 Config.Save();
                 editingEntry = null;
                 SetStatus("条目已更新。");
@@ -544,6 +600,7 @@ public sealed partial class MainWindow
             if (editingEntry == pendingDeleteEntry)
                 editingEntry = null;
             pendingDeleteEntry = null;
+            autoRecommendation = null;
             Config.Save();
             SetStatus("条目已删除。");
         }
@@ -559,6 +616,12 @@ public sealed partial class MainWindow
     {
         ImGui.Separator();
         ImGui.TextColored(OkColor, "手动添加条目");
+        if (Playback.IsPlaying)
+        {
+            ImGui.SameLine();
+            if (ImGui.SmallButton("取当前时间"))
+                manualTime = (float)Math.Max(0, Playback.TimelineTime(plan));
+        }
 
         var planLevel = ResolvePlanLevel(plan);
 
@@ -568,7 +631,7 @@ public sealed partial class MainWindow
         var selectorTime = float.IsNaN(manualTime) || float.IsInfinity(manualTime)
             ? 0d
             : Math.Max(0d, manualTime);
-        ImGui.SetNextItemWidth(Scaled(260));
+        ImGui.SetNextItemWidth(Scaled(210));
         DrawSkillSelector("技能", "manual-skill", ref manualActionId, plan, selectorTime, planLevel, null);
         ImGui.SameLine();
         ImGui.SetNextItemWidth(Scaled(115));
@@ -577,7 +640,7 @@ public sealed partial class MainWindow
         ImGui.SetNextItemWidth(Scaled(520));
         ImGui.InputText("备注##manual-entry-note", ref manualNote, 256);
 
-        if (ImGui.Button("添加条目##manual-entry-add"))
+        if (Primary("添加条目##manual-entry-add"))
         {
             var skill = MitigationLibrary.FindById(manualActionId);
             if (skill is null)
@@ -603,6 +666,7 @@ public sealed partial class MainWindow
                     Source = TimelineEntrySource.Manual,
                 });
                 plan.SortEntries();
+                autoRecommendation = null;
                 Config.Save();
                 manualNote = string.Empty;
                 pendingDeleteEntry = null;
@@ -695,16 +759,26 @@ public sealed partial class MainWindow
     private void DrawSkillIcon(uint actionId, float size)
     {
         var skill = MitigationLibrary.FindById(actionId);
-        if (skill is null)
-            return;
+        var dimensions = new Vector2(Scaled(size));
+        if (skill is not null)
+        {
+            var texture = Plugin.TextureProvider
+                .GetFromGameIcon(new GameIconLookup(skill.IconId))
+                .GetWrapOrDefault();
+            if (texture is not null)
+            {
+                ImGui.Image(texture.Handle, dimensions);
+                return;
+            }
+        }
 
-        var texture = Plugin.TextureProvider
-            .GetFromGameIcon(new GameIconLookup(skill.IconId))
-            .GetWrapOrDefault();
-        if (texture is null)
-            return;
-
-        ImGui.Image(texture.Handle, new Vector2(Scaled(size), Scaled(size)));
+        // 贴图异步加载期间仍占据同样的空间，避免技能名称移到上一列。
+        var origin = ImGui.GetCursorScreenPos();
+        var draw = ImGui.GetWindowDrawList();
+        draw.AddRectFilled(origin, origin + dimensions, ImGui.GetColorU32(Surface), Scaled(4));
+        var color = skill?.Tags.HasFlag(MitigationTag.PartyMitigation) == true ? Blue : OkColor;
+        draw.AddCircle(origin + dimensions / 2, Scaled(size * 0.3f), ImGui.GetColorU32(color), 4, Scaled(2));
+        ImGui.Dummy(dimensions);
     }
 
     private void DrawDeletePlanConfirm()
@@ -787,11 +861,16 @@ public sealed partial class MainWindow
         Playback.StopPreview();
         timelineView = 0;
         ClearTimelineTransientState();
+        showPlanSettings = true;
         SetStatus($"已新建空白方案《{plan.Name}》。");
     }
 
     private void ClearTimelineTransientState()
     {
+        observedPlanId = Config.ActivePlanId;
+        entrySearch = string.Empty;
+        lastFollowed = null;
+        showPlanSettings = false;
         editingEntry = null;
         pendingDeleteEntry = null;
         pendingDeletePlanId = null;

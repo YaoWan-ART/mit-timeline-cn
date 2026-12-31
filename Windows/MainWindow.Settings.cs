@@ -51,12 +51,19 @@ public sealed partial class MainWindow
             ImGui.EndTable();
         }
 
-        if (ImGui.Button("保存 API 设置##save-api") && !IsBusy)
+        if (Primary("保存 API 设置##save-api", !IsBusy))
         {
-            ApplySettingsFromUi(save: true);
+            SaveApiSettings();
             SetStatus("API 设置已保存。");
         }
 
+        ImGui.SameLine();
+        if (ImGui.Button("保存并前往导入") && !IsBusy)
+        {
+            SaveApiSettings();
+            activeTab = 0;
+            SetStatus("API 设置已保存。");
+        }
         if (IsBusy)
         {
             ImGui.SameLine();
@@ -201,7 +208,7 @@ public sealed partial class MainWindow
         }
     }
 
-    private void ApplySettingsFromUi(bool save)
+    private void SaveApiSettings()
     {
         var normalizedUrl = FflogsClient.NormalizeBaseUrl(editBaseUrl);
         var clientId = editClientId?.Trim() ?? string.Empty;
@@ -217,7 +224,6 @@ public sealed partial class MainWindow
 
         plugin.ConfigureFflogs();
 
-        if (save)
-            Config.Save();
+        Config.Save();
     }
 }

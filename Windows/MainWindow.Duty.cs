@@ -48,7 +48,8 @@ public sealed partial class MainWindow
     private void DrawDutyPicker(MitigationPlan plan)
     {
         ImGui.Separator();
-        ImGui.InputText("搜索副本（例如：妖星、龙诗）##duty-search", ref dutySearch, 128);
+        ImGui.SetNextItemWidth(-1);
+        ImGui.InputTextWithHint("##duty-search", "输入副本名或区域编号，如龙诗", ref dutySearch, 128);
 
         var search = dutySearch.Trim();
         var options = GameDutyData.GetDutyOptions();
@@ -75,16 +76,20 @@ public sealed partial class MainWindow
                 ? $"显示前 {maxShown} 个匹配（共 {options.Count} 个副本），请继续输入关键字缩小范围。"
                 : $"匹配到 {matches.Count} 个副本（共 {options.Count} 个副本）。");
 
-        foreach (var option in matches)
+        if (ImGui.BeginChild("##duty-options", new System.Numerics.Vector2(0, Scaled(166)), true))
         {
-            var levelPart = option.Level > 0 ? $"Lv{option.Level} · " : string.Empty;
-            var label = $"{option.Name}  ({levelPart}Territory {option.TerritoryTypeId})##duty-option-{plan.Id}-{option.TerritoryTypeId}";
-            if (ImGui.Selectable(label, plan.TerritoryTypeId == option.TerritoryTypeId))
+            foreach (var option in matches)
             {
-                BindPlanToDuty(plan, option);
-                break;
+                var levelPart = option.Level > 0 ? $"Lv{option.Level} · " : string.Empty;
+                var label = $"{option.Name}  ({levelPart}Territory {option.TerritoryTypeId})##duty-option-{plan.Id}-{option.TerritoryTypeId}";
+                if (ImGui.Selectable(label, plan.TerritoryTypeId == option.TerritoryTypeId))
+                {
+                    BindPlanToDuty(plan, option);
+                    break;
+                }
             }
         }
+        ImGui.EndChild();
 
         if (ImGui.Button($"关闭副本选择##close-duty-{plan.Id}"))
         {
